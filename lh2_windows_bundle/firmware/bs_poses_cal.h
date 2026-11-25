@@ -8,20 +8,37 @@
 
 #include "solve3d/solve3d.h"   /* lh2_bs_pose_t, NUM_BS */
 
-#define BS_POSE_SOURCE "yaml:utils/calibration/calib_runs/run_20261009_180300/geometry.yaml"
+#define BS_POSE_SOURCE "yaml:../../../../../Documents/LH2/calib_runs/run_20261125_163132/geometry.yaml"
 
+/* Compass heading of the world +X axis [deg, clockwise from magnetic north]: main.c rotates
+ * ODOMETRY by it, because ArduPilot with compass yaw reads external positions as north-aligned. */
+#define BS_WORLD_HEADING_DEG 0.0f
+
+/* Calibrated stations: 0 (BS4), 1 (BS10), 2 (BS0), 3 (BS1). Indices not listed stay all-zero: the solver ignores them (bs_pose_valid). */
 static const lh2_bs_pose_t BS_POSES[NUM_BS] = {
-    {  /* BS0  (poly 8/9,  BS4) */
-        .origin = {-1.231040f, 0.384252f, 2.803342f},
-        .R = { {0.015263f, 0.999834f, 0.009930f},
-               {-0.379031f, 0.014976f, -0.925263f},
-               {-0.925258f, 0.010358f, 0.379197f} },
+    [0] = {  /* index 0: poly 8/9,  BS4 */
+        .origin = {0.104294f, -0.039355f, 4.347157f},
+        .R = { {-0.109609f, -0.989577f, 0.093396f},
+               {-0.010066f, 0.095062f, 0.995420f},
+               {-0.993924f, 0.108167f, -0.020381f} },
     },
-    {  /* BS1  (poly 20/21, BS10) */
-        .origin = {1.004505f, 0.376265f, 2.812294f},
-        .R = { {0.107504f, 0.993187f, -0.044970f},
-               {-0.447998f, 0.008013f, -0.893999f},
-               {-0.887548f, 0.116255f, 0.445807f} },
+    [1] = {  /* index 1: poly 20/21, BS10 */
+        .origin = {1.934501f, -0.106515f, 4.320885f},
+        .R = { {-0.042318f, -0.998355f, 0.038688f},
+               {0.022807f, 0.037747f, 0.999027f},
+               {-0.998844f, 0.043159f, 0.021172f} },
+    },
+    [2] = {  /* index 2: poly 0/1,  BS0 */
+        .origin = {-4.100043f, 0.190434f, 4.307965f},
+        .R = { {-0.121238f, -0.992493f, -0.016073f},
+               {0.021384f, -0.018800f, 0.999595f},
+               {-0.992393f, 0.120845f, 0.023503f} },
+    },
+    [3] = {  /* index 3: poly 2/3,  BS1 */
+        .origin = {-2.158577f, 0.035062f, 4.344792f},
+        .R = { {-0.033319f, -0.997133f, 0.067943f},
+               {0.031851f, 0.066887f, 0.997252f},
+               {-0.998937f, 0.035391f, 0.029531f} },
     },
 };
 

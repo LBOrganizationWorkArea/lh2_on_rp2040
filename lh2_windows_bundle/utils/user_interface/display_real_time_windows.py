@@ -16,7 +16,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
-from pymavlink.dialects.v20 import common as mavlink2
+from pymavlink.dialects.v20 import ardupilotmega as mavlink2  # common + ArduPilot messages (EKF_STATUS_REPORT)
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 for _candidate in (os.path.join(_HERE, "..", "calibration"), os.path.join(_HERE, "..", "..")):
@@ -44,11 +44,31 @@ def session_path(directory):
     if parts and parts[0] == "calib_runs":
         parts = parts[1:]
     return os.path.abspath(os.path.join(RUNS_DIR, *parts))
-FACTORY_CAL = os.path.join(CALIB_DIR, "lh2_factory_calibration.json")
+# Base stations' factory calibration (OOTX, utils/calibration/lh2_ootx.py). The desktop app sets
+# LH2_DATA_DIR to a writable folder; until something is read there the shipped file is used.
+DATA_DIR = os.path.abspath(os.environ.get("LH2_DATA_DIR") or CALIB_DIR)
+SHIPPED_FACTORY_CAL = os.path.join(CALIB_DIR, "lh2_factory_calibration.json")
+FACTORY_CAL = os.path.join(DATA_DIR, "lh2_factory_calibration.json")
 # Station poses compiled into the firmware: repo layout, then the Windows bundle layout.
 FIRMWARE_POSES = next((p for p in (os.path.join(CALIB_DIR, "..", "..", "rp2350_firmware", "src", "bs_poses_cal.h"),
                                     os.path.join(CALIB_DIR, "..", "..", "firmware", "bs_poses_cal.h"))
                        if os.path.exists(p)), None)
+
+
+def _world_heading():
+    """(cos, sin) of BS_WORLD_HEADING_DEG, the +X heading main.c turns ODOMETRY by (env
+    LH2_WORLD_HEADING_DEG overrides the header, for a drone flashed with another build)."""
+    degrees = os.environ.get("LH2_WORLD_HEADING_DEG")
+    if degrees is None and FIRMWARE_POSES:
+        import re
+        with open(FIRMWARE_POSES, encoding="utf-8", errors="replace") as stream:
+            found = re.search(r"#define\s+BS_WORLD_HEADING_DEG\s+([-+0-9.eE]+)", stream.read())
+        degrees = found.group(1) if found else None
+    angle = math.radians(float(degrees or 0.0))
+    return math.cos(angle), math.sin(angle)
+
+
+WORLD_HEADING = _world_heading()
 DISPLAY_CLOUD_MAX = 2000  # room-recording points kept for the 3D view
 # Calibration scripts print and write UTF-8 (e.g. headers) also on Windows, where the default is cp1252.
 # One BLAS thread per solver: ~2x faster on these small problems, and parallel solves do not fight.
@@ -86,6 +106,9 @@ def load_solve_result(directory, name):
         match = re.search(pattern, log)
         if match:
             result["metrics"][key] = float(match.group(1))
+    distances = re.search(r"Station distances: (.+)", log)  # printed with three or more stations
+    if distances:
+        result["distances"] = distances.group(1).strip()
     geometry = os.path.join(directory, "geometry.yaml")
     if not os.path.exists(geometry):
         return result
@@ -99,12 +122,8 @@ def load_solve_result(directory, name):
     return result
 
 
-def load_factory_calibration():
-    """OOTX factory data per station (lh2_ootx.py), with the tilt its accelerometer reports."""
-    if not os.path.exists(FACTORY_CAL):
-        return {}
-    with open(FACTORY_CAL, encoding="utf-8") as stream:
-        data = json.load(stream)
+def factory_summary(data):
+    """{station index: uid, polynomials, accelerometer tilt, plane phase/tilt/gibmag [deg]} for the page."""
     stations = {}
     for bs, calib in data.items():
         frame = calib.get("raw_frame", {})
@@ -117,8 +136,181 @@ def load_factory_calibration():
             "polynomials": calib.get("polynomials"),
             "accel_tilt_deg": tilt,
             "planes": [{k: math.degrees(s[k]) for k in ("phase", "tilt", "gibmag")} for s in calib.get("sweeps", [])],
+            "frames_decoded": calib.get("frames_decoded"),
         }
     return stations
+
+
+def load_factory_calibration():
+    """OOTX factory data per station (lh2_ootx.py), with the tilt its accelerometer reports."""
+    path = FACTORY_CAL if os.path.exists(FACTORY_CAL) else SHIPPED_FACTORY_CAL
+    if not os.path.exists(path):
+        return {}
+    with open(path, encoding="utf-8") as stream:
+        return factory_summary(json.load(stream))
+
+
+def factory_header_path():
+    """Where lh2_factory_cal.h goes: the firmware sources when running from the repository,
+    else the data folder (the desktop app cannot rebuild the firmware)."""
+    if FIRMWARE_POSES and os.path.basename(os.path.dirname(FIRMWARE_POSES)) == "src" \
+            and os.access(os.path.dirname(FIRMWARE_POSES), os.W_OK):
+        return os.path.normpath(os.path.join(os.path.dirname(FIRMWARE_POSES), "lh2_factory_cal.h"))
+    return os.path.join(DATA_DIR, "lh2_factory_cal.h")
+
+
+class OotxReader:
+    """Reads the base stations' factory calibration (OOTX) from the Pico's USB serial port.
+
+    The firmware streams one "O,..." line per decoded sweep after receiving 'o' (see
+    angle_decoder_set_ootx_stream); lh2_ootx.Collector turns them into OOTX frames. A frame
+    needs ~6-8 s of unbroken rotor turns per station: drone still, sensors in view."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.stop_event = threading.Event()
+        self.thread = None
+        self._reset()
+
+    def _reset(self, **extra):
+        wireless = self.state.get("wireless", {}) if hasattr(self, "state") else {}
+        self.state = {"state": "idle", "port": None, "elapsed": 0.0, "lines": 0, "stations": {},
+                      "decoded": {}, "error": None, "saved": None, "wireless": wireless, **extra}
+        self.results = {}
+        if not hasattr(self, "wireless_results"):
+            self.wireless_results = {}  # {station index: lh2_ootx calibration dict}, from the drone
+
+    # Firmware station index -> polynomial pair (angle_decoder.h)
+    POLYNOMIALS = {0: [8, 9], 1: [20, 21], 2: [0, 1], 3: [2, 3]}
+
+    def feed_wireless(self, message):
+        """An "LO" TUNNEL from the drone: what it has decoded by itself (capture_lh2.parse_lh2_ootx)."""
+        bs = message["bs"]
+        entry = {"bits": message["bits"], "frames_ok": message["frames_ok"], "valid": message["valid"],
+                 "missed": message.get("missed"), "coverage": message.get("coverage"), "at": time.time()}
+        if message["valid"]:
+            try:
+                import lh2_ootx
+                calibration = lh2_ootx.to_calibration(lh2_ootx.parse_payload(message["frame"]))
+            except Exception:  # malformed frame: keep the counters only
+                calibration = None
+            if calibration is not None:
+                calibration["frames_decoded"] = message["frames_ok"]
+                calibration["polynomials"] = self.POLYNOMIALS.get(bs, [])
+                entry.update(factory_summary({str(bs): calibration})[str(bs)])
+                with self.lock:
+                    self.wireless_results[bs] = calibration
+        with self.lock:
+            self.state["wireless"][str(bs)] = entry
+
+    def wireless_ids(self):
+        with self.lock:
+            return {str(bs) for bs in self.wireless_results}
+
+    @staticmethod
+    def ports():
+        try:
+            from serial.tools import list_ports
+        except ImportError:
+            return []
+        found = []
+        for port in list_ports.comports():
+            pico = port.vid == 0x2E8A  # Raspberry Pi (RP2040 / RP2350)
+            found.append({"device": port.device, "description": port.description or "", "pico": pico})
+        return sorted(found, key=lambda p: (not p["pico"], p["device"]))
+
+    def start(self, port, seconds, expected):
+        with self.lock:
+            if self.state["state"] == "reading":
+                raise ValueError("already reading")
+            if not port:
+                raise ValueError("choose the drone's USB serial port")
+            self._reset(state="reading", port=port)
+            self.stop_event.clear()
+        self.thread = threading.Thread(target=self._run, args=(port, seconds, expected), daemon=True)
+        self.thread.start()
+
+    def stop(self):
+        self.stop_event.set()
+
+    def _run(self, port, seconds, expected):
+        try:
+            import serial  # pyserial
+            import lh2_ootx
+        except ImportError as error:
+            with self.lock:
+                self.state.update(state="error", error=f"missing module: {error}")
+            return
+        collector = lh2_ootx.Collector()
+        started = last = time.monotonic()
+        error = None
+        try:
+            with serial.Serial(port, 115200, timeout=0.2) as link:
+                link.write(b"o")  # start the O-line stream
+                try:
+                    while not self.stop_event.is_set() and time.monotonic() - started < seconds:
+                        line = link.readline().decode(errors="replace")
+                        if line:
+                            collector.add(line)
+                        now = time.monotonic()
+                        if now - last >= 2.0:
+                            last = now
+                            self._update(collector, lh2_ootx, now - started)
+                            if len(self.results) >= expected:
+                                break
+                finally:
+                    link.write(b"x")  # stop it again
+        except Exception as exc:  # port busy / unplugged / not a serial device
+            error = f"{type(exc).__name__}: {exc}"
+        self._update(collector, lh2_ootx, time.monotonic() - started)
+        with self.lock:
+            if error:
+                self.state.update(state="error", error=error)
+            elif collector.lines == 0:
+                self.state.update(state="error", error="no O lines from this port: is it the drone's Pico, "
+                                                       "running the LH2 firmware?")
+            else:
+                self.state["state"] = "done"
+
+    def _update(self, collector, lh2_ootx, elapsed):
+        stations = {}
+        for bs, hits in sorted(collector.hits.items()):
+            longest = max((len(segment) for segment in lh2_ootx.bit_segments(hits)), default=0)
+            stations[str(bs)] = {"hits": len(hits), "longest_bits": longest}
+        results = collector.decode()
+        with self.lock:
+            self.results = results
+            self.state.update(elapsed=elapsed, lines=collector.lines, stations=stations,
+                              decoded=factory_summary({str(k): v for k, v in results.items()}))
+
+    def save(self, source="usb"):
+        """Merge the stations decoded now (over USB, or by the drone itself: source="wireless")
+        into the factory-calibration JSON and write the header."""
+        import shutil as _shutil
+        import lh2_ootx
+        from pathlib import Path
+        with self.lock:
+            results = dict(self.wireless_results if source == "wireless" else self.results)
+        if not results:
+            raise ValueError("no station decoded yet")
+        if not os.path.exists(FACTORY_CAL) and os.path.exists(SHIPPED_FACTORY_CAL):
+            os.makedirs(DATA_DIR, exist_ok=True)
+            _shutil.copy2(SHIPPED_FACTORY_CAL, FACTORY_CAL)  # keep the stations decoded before
+        header = factory_header_path()
+        merged, kept = lh2_ootx.save_calibration(results, Path(FACTORY_CAL), Path(header))
+        saved = {"json": FACTORY_CAL, "header": header, "stations": sorted(merged), "kept": kept,
+                 "updated": sorted(results), "source": source}
+        with self.lock:
+            self.state["saved"] = saved
+        return saved
+
+    def status(self):
+        now = time.time()
+        with self.lock:
+            state = dict(self.state)
+            state["wireless"] = {bs: {**entry, "age_s": round(now - entry["at"], 1)}
+                                 for bs, entry in self.state["wireless"].items()}
+            return state
 
 
 def list_runs():
@@ -137,6 +329,10 @@ class BridgeState:
         self.lock = threading.Lock()
         self.sequence = 0
         self.odometry = None
+        self.odometry_at = 0.0
+        self.history = []           # (time, x, y, z) of the last 2 s, to compare with the late EKF
+        self.visibility = None      # (time, [sensors seen per station]) from the TUNNEL angle snapshots
+        self.vis_history = []       # (time, valid_mask, ages_ms, n_bs) of the last VIS_WINDOW_S, for the editor
         self.target_host = ""
         self.target_port = 14550
 
@@ -153,11 +349,1412 @@ class BridgeState:
         with self.lock:
             self.sequence += 1
             self.odometry = message
+            self.odometry_at = time.monotonic()
+            self.history.append((self.odometry_at, message["x"], message["y"], message["z"]))
+            while self.history and self.odometry_at - self.history[0][0] > 2.0:
+                self.history.pop(0)
             return self.sequence
+
+    VIS_WINDOW_S = 2.0      # sensor view quality is judged over this many seconds of snapshots
+    VIS_FRESH_MS = 100      # a ray older than this is not fresh (the solver drops older rays)
+
+    def set_visibility(self, valid_mask, n_bs, ages_ms=None):
+        counts = [sum(1 for sensor in range(4) if valid_mask >> (sensor * n_bs + bs) & 1) for bs in range(n_bs)]
+        now = time.monotonic()
+        with self.lock:
+            self.visibility = (now, counts)
+            self.vis_history.append((now, valid_mask, ages_ms, n_bs))
+            while self.vis_history and now - self.vis_history[0][0] > self.VIS_WINDOW_S:
+                self.vis_history.pop(0)
+
+    def visibility_snapshot(self):
+        """Per sensor and station: % of the last VIS_WINDOW_S snapshots with a fresh ray, and the
+        median ray age [ms] (None: never seen). None without recent TUNNEL snapshots."""
+        with self.lock:
+            history = list(self.vis_history)
+        if not history or time.monotonic() - history[-1][0] > self.VIS_WINDOW_S:
+            return None
+        n_bs = history[-1][3]
+        history = [h for h in history if h[3] == n_bs]
+        fresh, age = [], []
+        for sensor in range(4):
+            fresh.append([]), age.append([])
+            for bs in range(n_bs):
+                index = sensor * n_bs + bs
+                seen = [h[2][index] if h[2] else 0 for h in history if h[1] >> index & 1]
+                ok = sum(1 for a in seen if a <= self.VIS_FRESH_MS)
+                fresh[-1].append(round(100 * ok / len(history)))
+                age[-1].append(sorted(seen)[len(seen) // 2] if seen else None)
+        return {"n_bs": n_bs, "fresh": fresh, "age_ms": age, "samples": len(history),
+                "window_s": self.VIS_WINDOW_S, "fresh_ms": self.VIS_FRESH_MS}
+
+    def stations_seeing(self, min_sensors=3, max_age=1.0):
+        """How many stations see at least `min_sensors` of the four sensors right now (None: no data)."""
+        with self.lock:
+            if self.visibility is None or time.monotonic() - self.visibility[0] > max_age:
+                return None
+            return sum(1 for c in self.visibility[1] if c >= min_sensors)
+
+    def recent(self, since, until):
+        """World positions received between two monotonic times."""
+        with self.lock:
+            return [(x, y, z) for t, x, y, z in self.history if since <= t <= until]
+
+    def latest(self):
+        """(world position dict, age [s]) of the last ODOMETRY, or (None, inf)."""
+        with self.lock:
+            if self.odometry is None:
+                return None, float("inf")
+            return dict(self.odometry), time.monotonic() - self.odometry_at
 
     def snapshot(self):
         with self.lock:
             return {"sequence": self.sequence, "odometry": self.odometry}
+
+
+class FlightController:
+    """The flight controller seen over the same UDP link: telemetry for the editor's HUD and
+    parameter read / write (only the ones in WRITABLE, with ArduPilot's ranges)."""
+
+    WRITABLE = {  # name -> (min, max, integer)
+        "VISO_DELAY_MS": (0.0, 250.0, True),
+        "VISO_POS_M_NSE": (0.01, 10.0, False),  # ArduPilot documents 0.1..10 but accepts less
+        "LOG_DISARMED": (0.0, 1.0, True),       # the delay-test log timer (LogTimer)
+        "LAND_SPEED": (30.0, 200.0, True),      # [cm/s] last part of the mission landing (LAND mode)
+    }
+    GPS_FIX = {0: "No GPS", 1: "No Fix", 2: "2D Fix", 3: "3D Fix", 4: "DGPS", 5: "RTK Float", 6: "RTK Fixed"}
+
+    def __init__(self):
+        self.cond = threading.Condition()
+        self.hud = {}
+        self.params = {}            # name -> {"value", "type", "at"}
+        self.sysid = self.compid = None
+        self.address = None         # where the FC's packets come from (the radio)
+        self.udp = self.encoder = None
+        self.last_at = 0.0
+        self.last_seq = None
+        self.link = []              # (time, received, lost) per FC message, last 5 s
+        self.local_ned = None       # (north, east, down, time) from LOCAL_POSITION_NED
+        self.acks = {}              # command id -> (result, time) from COMMAND_ACK
+        self.home_ned = None        # (north, east, down, time) of HOME_POSITION, EKF frame
+        self.rc_at = None           # when RC_CHANNELS last showed a radio
+
+    def attach(self, udp, encoder):
+        self.udp, self.encoder = udp, encoder
+
+    def feed(self, message, address, kind):
+        """Every message from the flight controller (component 1)."""
+        if message.get_srcComponent() != 1:
+            return
+        now = time.monotonic()
+        with self.cond:
+            if self.sysid is None or message.get_srcSystem() == self.sysid:
+                seq = message.get_seq()
+                lost = 0 if self.last_seq is None else (seq - self.last_seq - 1) % 256
+                self.last_seq = seq
+                self.link.append((now, lost))
+                while self.link and now - self.link[0][0] > 5.0:
+                    self.link.pop(0)
+            h = self.hud
+            if kind == "HEARTBEAT":
+                if message.autopilot != mavlink2.MAV_AUTOPILOT_ARDUPILOTMEGA:
+                    return
+                first = self.sysid is None
+                self.sysid, self.compid, self.address = message.get_srcSystem(), message.get_srcComponent(), address
+                if first:  # which channel is which stick (RCMAP_*), for the hold accuracy
+                    threading.Thread(target=self._read_rcmap, daemon=True).start()
+                h["armed"] = bool(message.base_mode & mavlink2.MAV_MODE_FLAG_SAFETY_ARMED)
+                try:
+                    from pymavlink import mavutil
+                    h["mode"] = mavutil.mode_string_v10(message)
+                except Exception:  # unknown vehicle type: the number
+                    h["mode"] = f"Mode {message.custom_mode}"
+            elif kind == "ATTITUDE":
+                h.update(roll=math.degrees(message.roll), pitch=math.degrees(message.pitch),
+                         yaw=math.degrees(message.yaw), yawspeed=math.degrees(message.yawspeed))
+            elif kind == "VFR_HUD":
+                h.update(airspeed=message.airspeed, groundspeed=message.groundspeed, heading=message.heading,
+                         throttle=message.throttle, climb=message.climb)
+                h.setdefault("alt", message.alt)
+            elif kind == "GLOBAL_POSITION_INT":
+                h["alt"] = message.relative_alt / 1000.0      # above home, like Mission Planner
+                h["alt_at"] = now
+                h["origin"] = message.lat != 0 or message.lon != 0   # 0, 0: no EKF origin (no GPS, never set)
+            elif kind == "LOCAL_POSITION_NED":
+                self.local_ned = (message.x, message.y, message.z, now)
+            elif kind == "HOME_POSITION":
+                self.home_ned = (message.x, message.y, message.z, now)
+            elif kind == "EXTENDED_SYS_STATE":
+                h["landed"] = message.landed_state   # 1 on ground, 2 in air, 3 taking off, 4 landing
+            elif kind == "COMMAND_ACK":
+                self.acks[message.command] = (message.result, now)
+                self.cond.notify_all()
+            elif kind == "SYS_STATUS":
+                h.update(voltage=message.voltage_battery / 1000.0,
+                         current=message.current_battery / 100.0 if message.current_battery >= 0 else None,
+                         battery=message.battery_remaining if message.battery_remaining >= 0 else None)
+            elif kind == "GPS_RAW_INT":
+                h.update(gps=self.GPS_FIX.get(message.fix_type, str(message.fix_type)), sats=message.satellites_visible)
+            elif kind == "NAV_CONTROLLER_OUTPUT":
+                h.update(wp_dist=message.wp_dist, xtrack=message.xtrack_error)
+            elif kind == "MISSION_CURRENT":
+                h["wp"] = message.seq
+            elif kind == "SYSTEM_TIME":
+                h.update(time_unix=message.time_unix_usec / 1e6, time_boot=message.time_boot_ms / 1000.0)
+            elif kind == "EKF_STATUS_REPORT":
+                h["ekf_flags"] = message.flags
+            elif kind == "RC_CHANNELS":       # channels 1..8; which one is which stick: hud["rcmap"]
+                h["rc"] = [getattr(message, f"chan{i}_raw") for i in range(1, 9)]
+                if message.chancount >= 4 and all(900 <= v <= 2100 for v in h["rc"][:4]):
+                    self.rc_at = now
+            elif kind == "STATUSTEXT":
+                h["text"] = message.text.rstrip("\x00")
+                h["text_at"] = now
+            elif kind == "PARAM_VALUE":
+                name = message.param_id.rstrip("\x00") if isinstance(message.param_id, str) else message.param_id
+                self.params[name] = {"value": float(message.param_value), "type": message.param_type, "at": now}
+                self.cond.notify_all()
+            self.last_at = now
+
+    def _read_rcmap(self):
+        """RCMAP_ROLL / PITCH / THROTTLE / YAW (1-based channels; radios often put throttle on 1)."""
+        rcmap = {}
+        for attempt in range(5):
+            for stick in ("ROLL", "PITCH", "THROTTLE", "YAW"):
+                if stick.lower() not in rcmap:
+                    try:
+                        rcmap[stick.lower()] = int(self.param("RCMAP_" + stick)["value"])
+                    except (ValueError, OSError):
+                        pass
+            if len(rcmap) == 4:
+                break
+            time.sleep(2.0)
+        with self.cond:
+            self.hud["rcmap"] = rcmap
+
+    def snapshot(self):
+        now = time.monotonic()
+        with self.cond:
+            if not self.last_at:
+                return None
+            received = len(self.link)
+            lost = sum(lost for _, lost in self.link)
+            hud = dict(self.hud, age=round(now - self.last_at, 2),
+                       link=round(100.0 * received / (received + lost)) if received else None)
+            if "text_at" in hud:
+                hud["text_age"] = round(now - hud.pop("text_at"), 1)
+            return hud
+
+    def local(self):
+        """((north, east, down), age [s]) of the EKF position, or (None, inf)."""
+        with self.cond:
+            if self.local_ned is None:
+                return None, float("inf")
+            n, e, d, at = self.local_ned
+            return (n, e, d), time.monotonic() - at
+
+    def local_at(self):
+        """((north, east, down), monotonic time it arrived) or (None, None)."""
+        with self.cond:
+            if self.local_ned is None:
+                return None, None
+            n, e, d, at = self.local_ned
+            return (n, e, d), at
+
+    def status_text(self, max_age=5.0):
+        """The flight controller's last STATUSTEXT if recent (the reason of a refusal), else ''."""
+        with self.cond:
+            at = self.hud.get("text_at")
+            return self.hud.get("text", "") if at and time.monotonic() - at < max_age else ""
+
+    def status(self):
+        with self.cond:
+            now = time.monotonic()
+            alt_at = self.hud.get("alt_at")
+            return {"armed": self.hud.get("armed"), "mode": self.hud.get("mode"), "yaw": self.hud.get("yaw"),
+                    "alt": self.hud.get("alt") if alt_at and now - alt_at < 2.0 else None,
+                    "origin": self.hud.get("origin"), "landed": self.hud.get("landed"),
+                    "radio": self.rc_at is not None and now - self.rc_at < 1.5,
+                    "age": now - self.last_at if self.last_at else None}
+
+    def goto_ned(self, north, east, down, yaw_deg):
+        """GUIDED position target in the EKF frame (MAV_FRAME_LOCAL_NED), holding the given yaw."""
+        with self.cond:
+            sysid, compid = self.sysid, self.compid
+        mask = 0x9F8  # use position + yaw; ignore velocity, acceleration, yaw rate
+        self._send(self.encoder.mav.set_position_target_local_ned_encode(
+            0, sysid, compid, mavlink2.MAV_FRAME_LOCAL_NED, mask, north, east, down,
+            0, 0, 0, 0, 0, 0, math.radians(yaw_deg), 0).pack(self.encoder.mav))
+
+    def command(self, command, params, attempts=3, wait=1.0, done=None):
+        """COMMAND_LONG with 7 params, repeated (confirmation field 0, 1, 2...) until a COMMAND_ACK
+        arrives or `done()` is true: over Wi-Fi a single command or its answer can be lost (take-off
+        of 2026-10-26: no answer to NAV_TAKEOFF nor to the disarm). Returns the MAV_RESULT, "done"
+        when the state shows it worked without an answer, or None."""
+        with self.cond:
+            sysid, compid = self.sysid, self.compid
+        asked = time.monotonic()
+        for attempt in range(attempts):
+            self._send(self.encoder.mav.command_long_encode(sysid, compid, command, attempt, *params).pack(self.encoder.mav))
+            end = time.monotonic() + wait
+            with self.cond:
+                while time.monotonic() < end:
+                    if self.acks.get(command, (None, 0))[1] > asked:
+                        result = self.acks[command][0]
+                        print(f"COMMAND {command}: result {result} (attempt {attempt + 1})", flush=True)
+                        return result
+                    self.cond.wait(0.05)
+            if done and done():
+                print(f"COMMAND {command}: no answer, but the state shows it worked", flush=True)
+                return "done"
+        print(f"COMMAND {command}: no answer after {attempts} attempts", flush=True)
+        return None
+
+    # Where the EKF origin is put when it was never set (no GPS indoors): any fixed point works,
+    # the room is flown in local coordinates; ArduCopter's take-off needs one (it aims at a Location).
+    FAKE_ORIGIN = (45.0, 9.0, 100.0)   # lat [deg], lon [deg], altitude AMSL [m]
+
+    def set_origin(self, lat=None, lon=None, alt=None):
+        """SET_GPS_GLOBAL_ORIGIN (accepted only while the EKF has none). No answer: watch status()["origin"]."""
+        lat, lon, alt = (lat, lon, alt) if lat is not None else self.FAKE_ORIGIN
+        with self.cond:
+            sysid = self.sysid
+        self._send(self.encoder.mav.set_gps_global_origin_encode(
+            sysid, int(lat * 1e7), int(lon * 1e7), int(alt * 1000), int(time.time() * 1e6)).pack(self.encoder.mav))
+
+    def set_mode(self, custom_mode):
+        """DO_SET_MODE with an ArduCopter mode number (4 GUIDED)."""
+        return self.command(mavlink2.MAV_CMD_DO_SET_MODE, (mavlink2.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED, custom_mode, 0, 0, 0, 0, 0),
+                            done=lambda: self.status()["mode"] == "GUIDED" and custom_mode == 4)
+
+    def arm(self, on):
+        return self.command(mavlink2.MAV_CMD_COMPONENT_ARM_DISARM, (1.0 if on else 0.0, 0, 0, 0, 0, 0, 0),
+                            done=lambda: self.status()["armed"] is bool(on))
+
+    def land(self):
+        """Switch to LAND (ArduCopter mode 9): descends at LAND_SPEED where it is, disarms on touchdown."""
+        return self.command(mavlink2.MAV_CMD_DO_SET_MODE, (mavlink2.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED, 9, 0, 0, 0, 0, 0),
+                            done=lambda: self.status()["mode"] == "LAND")
+
+    def home(self, timeout=2.0):
+        """ArduPilot's home in the EKF frame (north, east, down), asked with REQUEST_MESSAGE; None if unknown."""
+        asked = time.monotonic()
+        try:
+            self.command(mavlink2.MAV_CMD_REQUEST_MESSAGE, (mavlink2.MAVLINK_MSG_ID_HOME_POSITION, 0, 0, 0, 0, 0, 0), attempts=2,
+                         done=lambda: self.home_ned is not None and self.home_ned[3] > asked)
+        except (ValueError, OSError):
+            return None
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            if self.home_ned and self.home_ned[3] > asked:
+                return self.home_ned[:3]
+            time.sleep(0.05)
+        return self.home_ned[:3] if self.home_ned and time.monotonic() - self.home_ned[3] < 30 else None
+
+    def disarm_until_confirmed(self, seconds=5.0):
+        """Disarm, repeated until the heartbeat shows the drone disarmed. Returns True when it does."""
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            self.arm(False)
+            if self.status()["armed"] is False:
+                return True
+            time.sleep(0.3)
+        return self.status()["armed"] is False
+
+    def takeoff(self, alt_above_home, lifting=None):
+        """GUIDED take-off to an altitude above home [m] (ArduCopter: armed, landed, higher than now)."""
+        return self.command(mavlink2.MAV_CMD_NAV_TAKEOFF, (0, 0, 0, float("nan"), 0, 0, alt_above_home), done=lifting)
+
+    def set_speed(self, speed):
+        """MAV_CMD_DO_CHANGE_SPEED: speed of GUIDED moves [m/s], horizontal (type 1), climb (2) and
+        descent (3). ArduCopter resets them to WPNAV_SPEED / _UP / _DN when GUIDED starts its
+        position controller (the first position target), so send this after a target, not before."""
+        with self.cond:
+            sysid, compid = self.sysid, self.compid
+        for kind in (1, 2, 3):
+            self._send(self.encoder.mav.command_long_encode(
+                sysid, compid, mavlink2.MAV_CMD_DO_CHANGE_SPEED, 0, kind, speed, -1, 0, 0, 0, 0).pack(self.encoder.mav))
+
+    def _send(self, frame):
+        if self.udp is None or self.address is None:
+            raise ValueError("no flight controller yet: connect in the Drone tab and wait for its heartbeat")
+        self.udp.sendto(frame, self.address)
+
+    def param(self, name, value=None, timeout=3.0):
+        """Read (value None) or write one parameter; returns the value the FC reports back."""
+        if not name or len(name) > 16 or not all(c.isupper() or c.isdigit() or c == "_" for c in name):
+            raise ValueError(f"bad parameter name {name!r}")
+        if value is not None:
+            if name not in self.WRITABLE:
+                raise ValueError(f"{name} cannot be changed from here")
+            low, high, integer = self.WRITABLE[name]
+            value = float(value)
+            if not low <= value <= high:
+                raise ValueError(f"{name} must be between {low:g} and {high:g}")
+            if integer:
+                value = float(round(value))
+            if name not in self.params:
+                self.param(name)                           # learn its type first
+        for attempt in range(2):
+            asked = time.monotonic()
+            with self.cond:
+                sysid, compid = self.sysid, self.compid
+            if sysid is None:
+                raise ValueError("no flight controller yet: connect in the Drone tab and wait for its heartbeat")
+            encoded = name.encode("ascii")
+            if value is None:
+                frame = self.encoder.mav.param_request_read_encode(sysid, compid, encoded, -1).pack(self.encoder.mav)
+            else:
+                frame = self.encoder.mav.param_set_encode(sysid, compid, encoded, value,
+                                                          self.params[name]["type"]).pack(self.encoder.mav)
+            self._send(frame)
+            with self.cond:
+                answered = self.cond.wait_for(lambda: self.params.get(name, {}).get("at", 0) > asked,
+                                              timeout / 2)
+                if answered:
+                    got = self.params[name]["value"]
+                    if value is not None and abs(got - value) > 1e-4 * max(1.0, abs(value)):
+                        raise ValueError(f"{name}: the flight controller kept {got:g}")
+                    return {"name": name, "value": got}
+        raise ValueError(f"{name}: no answer from the flight controller")
+
+
+class LogTimer:
+    """Delay-test log without the PC at hand: LOG_DISARMED = 1 after `delay` seconds, back to 0
+    after `duration` seconds (or on Stop). Runs in the bridge, so closing the editor does not
+    stop it; switching it off is retried until the flight controller confirms."""
+
+    MAX_DELAY_S, MAX_DURATION_S = 600.0, 600.0
+
+    def __init__(self, fc):
+        self.fc = fc
+        self.lock = threading.Lock()
+        self.stop_event = threading.Event()
+        self.thread = None
+        self.status_ = {"state": "idle", "message": "", "phase_end": None, "delay": None, "duration": None}
+
+    def _set(self, **kw):
+        with self.lock:
+            self.status_.update(kw)
+
+    def start(self, delay, duration):
+        delay, duration = float(delay), float(duration)
+        if not 0 <= delay <= self.MAX_DELAY_S or not 5 <= duration <= self.MAX_DURATION_S:
+            raise ValueError(f"start delay 0-{self.MAX_DELAY_S:.0f} s, log time 5-{self.MAX_DURATION_S:.0f} s")
+        if self.thread and self.thread.is_alive():
+            raise ValueError("the log timer is already running")
+        self.fc.param("LOG_DISARMED")                   # the flight controller answers: fail now, not later
+        self.stop_event.clear()
+        self._set(state="waiting", message=f"logging starts in {delay:.0f} s", delay=delay, duration=duration,
+                  phase_end=time.monotonic() + delay)
+        self.thread = threading.Thread(target=self._run, args=(delay, duration), daemon=True)
+        self.thread.start()
+
+    def stop(self):
+        self.stop_event.set()
+        if self.thread:
+            self.thread.join(timeout=35.0)
+
+    def _write(self, value, attempts):
+        for _ in range(attempts):
+            try:
+                self.fc.param("LOG_DISARMED", value)
+                return True
+            except (ValueError, OSError) as error:
+                self._set(message=f"LOG_DISARMED = {value}: {error} (retrying)")
+                time.sleep(1.0)
+        return False
+
+    def _run(self, delay, duration):
+        if self.stop_event.wait(delay):
+            self._set(state="cancelled", message="cancelled before logging started", phase_end=None)
+            return
+        if not self._write(1, 3):
+            self._set(state="error", message="could not set LOG_DISARMED = 1: nothing is being logged", phase_end=None)
+            return
+        self._set(state="logging", message=f"LOG_DISARMED = 1: logging for {duration:.0f} s",
+                  phase_end=time.monotonic() + duration)
+        stopped = self.stop_event.wait(duration)
+        self._set(state="stopping", message="setting LOG_DISARMED back to 0", phase_end=None)
+        if self._write(0, 30):
+            self._set(state="done", message=("stopped early: " if stopped else "")
+                      + "LOG_DISARMED = 0 again. Download the newest .bin.")
+        else:
+            self._set(state="error", message="LOG_DISARMED is still 1: set it to 0 by hand (it keeps logging)")
+
+    def snapshot(self):
+        with self.lock:
+            out = dict(self.status_)
+        out["left"] = max(0.0, out["phase_end"] - time.monotonic()) if out["phase_end"] else None
+        out.pop("phase_end")
+        value = self.fc.params.get("LOG_DISARMED", {}).get("value")
+        out["log_disarmed"] = None if value is None else int(value)
+        return out
+
+
+def world_to_ned(x, y, z):
+    """Room coordinates (X to the 1 m mark, Y left, Z up) -> the EKF's NED: the same turn main.c
+    gives ODOMETRY (FRD, then the +X heading); the EKF frame is the ODOMETRY frame."""
+    c, s = WORLD_HEADING
+    return x * c + y * s, x * s - y * c, -z
+
+
+def ned_to_world(north, east, down):
+    """Inverse of world_to_ned."""
+    c, s = WORLD_HEADING
+    return north * c + east * s, north * s - east * c, -down
+
+
+def _wrap_deg(a):
+    return (a + 180.0) % 360.0 - 180.0
+
+
+def room_yaw_to_ned(yaw):
+    """Room yaw (counter-clockwise from +X, as the editor shows it) [deg] -> the EKF's yaw
+    (clockwise from its north) [deg]: the same turn as the position (see the ODOMETRY decoding)."""
+    return _wrap_deg(math.degrees(math.atan2(WORLD_HEADING[1], WORLD_HEADING[0])) - yaw)
+
+
+def ned_yaw_to_room(yaw):
+    """Inverse of room_yaw_to_ned."""
+    return _wrap_deg(math.degrees(math.atan2(WORLD_HEADING[1], WORLD_HEADING[0])) - yaw)
+
+
+def parse_points(raw):
+    """Mission points [x, y, z] or [x, y, z, yaw] -> (positions, yaws); a yaw of None (or a
+    3-value point) keeps the heading the drone already holds."""
+    points, yaws = [], []
+    for p in raw or []:
+        if not isinstance(p, (list, tuple)) or len(p) not in (3, 4):
+            raise ValueError("give the points as [x, y, z] or [x, y, z, yaw]")
+        xyz = [float(v) for v in p[:3]]
+        yaw = float(p[3]) if len(p) == 4 and p[3] is not None and p[3] != "" else None
+        if not all(math.isfinite(v) for v in xyz) or (yaw is not None and not math.isfinite(yaw)):
+            raise ValueError("a point is not a number")
+        points.append(xyz)
+        yaws.append(yaw)
+    if not points:
+        raise ValueError("give at least one point as [x, y, z]")
+    return points, yaws
+
+
+TRACKS_DIR = os.path.join(DATA_DIR, "tracks")
+
+
+class TrackRecorder:
+    """Flight path log for hover / accuracy studies: one row per lighthouse ODOMETRY (10-30 Hz) with the
+    EKF position (when a new LOCAL_POSITION_NED arrived), attitude, battery, mode and the mission
+    target. Saved as JSON in TRACKS_DIR (rewritten every few seconds, so a crash loses little)."""
+
+    COLUMNS = ["t", "x", "y", "z", "yaw", "ex", "ey", "ez", "roll", "pitch", "volt",
+               "mode", "armed", "mission", "leg", "tx", "ty", "tz", "hold"]
+    MAX_ROWS = 300000             # ~2.7 h at 30 Hz
+    SAVE_EVERY_S = 5.0
+
+    def __init__(self, fc, mission):
+        self.fc, self.mission = fc, mission
+        self.lock = threading.Lock()
+        self.active = None        # {"name", "meta", "rows", "t0", "saved_at", "ekf_at"}
+
+    def start(self, name=""):
+        name = "".join(ch for ch in name if ch.isalnum() or ch in "-_")[:40]
+        name = time.strftime("track_%Y%m%d_%H%M%S") + (f"_{name}" if name else "")
+        os.makedirs(TRACKS_DIR, exist_ok=True)
+        with self.lock:
+            if self.active:
+                raise ValueError(f"already recording {self.active['name']}")
+            meta = {"name": name, "started": time.strftime("%Y-%m-%d %H:%M:%S"),
+                    "heading_deg": math.degrees(math.atan2(WORLD_HEADING[1], WORLD_HEADING[0])),
+                    "stations_area": station_area(0.0), "columns": self.COLUMNS}
+            self.active = {"name": name, "meta": meta, "rows": [], "t0": time.monotonic(),
+                           "saved_at": time.monotonic(), "ekf_at": None, "was_running": False}
+        return self.status()
+
+    def stop(self):
+        with self.lock:
+            active, self.active = self.active, None
+        if active:
+            self._save(active)
+        return self.status()
+
+    def add(self, position):
+        """Called for every lighthouse ODOMETRY (receiver thread)."""
+        with self.lock:
+            active = self.active
+            if not active:
+                return
+        now = time.monotonic()
+        local, at = self.fc.local_at()
+        ekf = [None, None, None]
+        if local and at != active["ekf_at"] and now - at < 1.0:
+            active["ekf_at"] = at
+            ekf = [round(v, 4) for v in ned_to_world(*local)]
+        with self.fc.cond:
+            hud = dict(self.fc.hud)
+        with self.mission.lock:
+            ms = dict(self.mission.status_)
+        running = ms["state"] == "running"
+        target = ms.get("target") if running or ms["state"] == "done" else None
+        if running and not active["was_running"]:          # a mission started: keep its points
+            active["meta"].setdefault("missions", []).append(
+                {"points": ms.get("points"), "started_t": round(now - active["t0"], 2)})
+        active["was_running"] = running
+        yaw = position.get("yaw")
+        row = [round(now - active["t0"], 3), round(position["x"], 4), round(position["y"], 4), round(position["z"], 4),
+               None if yaw is None else round(yaw, 1), *ekf,
+               None if hud.get("roll") is None else round(hud["roll"], 2),
+               None if hud.get("pitch") is None else round(hud["pitch"], 2),
+               hud.get("voltage"), hud.get("mode"), 1 if hud.get("armed") else 0, ms["state"],
+               ms.get("leg") if running else None,
+               *(target if target else [None, None, None]),
+               1 if running and ms.get("hold_left") is not None else 0]
+        with self.lock:
+            if self.active is not active:
+                return
+            active["rows"].append(row)
+            full = len(active["rows"]) >= self.MAX_ROWS
+            due = now - active["saved_at"] >= self.SAVE_EVERY_S
+            if due:
+                active["saved_at"] = now
+        if full:
+            self.stop()
+        elif due:
+            self._save(active)
+
+    def _save(self, active):
+        with self.lock:
+            data = {"meta": dict(active["meta"], rows=len(active["rows"]),
+                                 duration=active["rows"][-1][0] if active["rows"] else 0.0),
+                    "rows": list(active["rows"])}
+        path = os.path.join(TRACKS_DIR, active["name"] + ".json")
+        with open(path + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(data, f, separators=(",", ":"))
+        os.replace(path + ".tmp", path)
+
+    def status(self):
+        with self.lock:
+            a = self.active
+            if not a:
+                return {"recording": False, "dir": TRACKS_DIR}
+            return {"recording": True, "name": a["name"], "rows": len(a["rows"]),
+                    "elapsed": round(time.monotonic() - a["t0"], 1), "dir": TRACKS_DIR}
+
+    @staticmethod
+    def list():
+        if not os.path.isdir(TRACKS_DIR):
+            return []
+        out = []
+        for name in sorted(os.listdir(TRACKS_DIR), reverse=True):
+            if name.endswith(".json"):
+                path = os.path.join(TRACKS_DIR, name)
+                out.append({"name": name[:-5], "size": os.path.getsize(path),
+                            "modified": time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(path)))})
+        return out
+
+    @staticmethod
+    def _path(name):
+        if not name or any(ch in name for ch in "/\\:") or name.startswith("."):
+            raise ValueError("bad track name")
+        path = os.path.join(TRACKS_DIR, name + ".json")
+        if not os.path.exists(path):
+            raise ValueError(f"no track {name}")
+        return path
+
+    def get(self, name):
+        with open(self._path(name), encoding="utf-8") as f:
+            return json.load(f)
+
+    def delete(self, name):
+        with self.lock:
+            if self.active and self.active["name"] == name:
+                raise ValueError("stop the recording first")
+        os.remove(self._path(name))
+
+
+def station_area(margin=0.3):
+    """Rectangle of the room the stations cover [xmin, xmax, ymin, ymax]: between the calibrated
+    stations (bs_poses_cal.h origins), shrunk by `margin`; None without a pose header."""
+    if not FIRMWARE_POSES:
+        return None
+    import re
+    with open(FIRMWARE_POSES, encoding="utf-8", errors="replace") as stream:
+        origins = [tuple(float(v) for v in m.groups()) for m in
+                   re.finditer(r"\.origin\s*=\s*\{\s*([-0-9.eE+]+)f?\s*,\s*([-0-9.eE+]+)f?\s*,\s*([-0-9.eE+]+)f?", stream.read())]
+    origins = [o for o in origins if any(o)]
+    if len(origins) < 2:
+        return None
+    xs, ys = [o[0] for o in origins], [o[1] for o in origins]
+    area = [min(xs) + margin, max(xs) - margin, min(ys) + margin, max(ys) - margin]
+    return area if area[0] < area[1] and area[2] < area[3] else None
+
+
+class MissionRunner:
+    """A list of room points flown one by one in GUIDED: the target goes to the flight controller
+    in its NED frame, arrival is judged on the lighthouse position. The pilot stays in charge:
+    targets are sent only while the FC is armed in GUIDED, and any other mode on the radio
+    (Loiter, PosHold) ends the mission at once."""
+
+    # Where targets may go: heights (Z of the room, 0 = calibration floor) and the rectangle between
+    # the stations shrunk by a margin. Set from the editor (Mission → Limits) within these bounds.
+    LIMITS_DEFAULT = {"z_min": 0.4, "z_max": 2.0, "margin": 0.3, "min_stations": 1}
+    LIMITS_BOUNDS = {"z_min": (0.15, 2.5), "z_max": (0.3, 3.0), "margin": (0.0, 1.0), "min_stations": (1, 4)}
+    MAX_SPEED = 1.0               # [m/s]
+    AGREE_M = 0.15                # EKF vs lighthouse position: larger = do not send targets
+    EKF_LAG_S = 0.8               # the EKF position may be this much behind the lighthouse one
+    PERSIST_S = 1.0               # a failed check must last this long to stop a running mission
+    ODOMETRY_MAX_AGE = 0.5        # [s]
+
+    def __init__(self, state, fc):
+        self.state, self.fc = state, fc
+        self.lock = threading.Lock()
+        self.stop_event = threading.Event()
+        self.thread = None
+        self.status_ = {"state": "idle", "points": [], "leg": None, "message": "", "log": [], "distance": None,
+                        "area": None}
+        self.limits = dict(self.LIMITS_DEFAULT)
+        # The EKF frame can be shifted from the lighthouse one by a constant (2026-10-26: Z 44 cm after
+        # INIZIO set the EKF origin): targets are sent with this offset (NED, EKF minus lighthouse),
+        # and "agree" checks the change from it. Tracked slowly while idle, measured and frozen when
+        # a mission starts (after the take-off for INIZIO).
+        self.offset = (0.0, 0.0, 0.0)
+        self.offset_frozen = False
+        # Auto-start: the editor arms a figure; it runs when the radio switches INTO GUIDED
+        # (a transition seen here, never because the app connected while already in GUIDED).
+        self.auto = None            # {"frame", "points", "speed", "tolerance", "settle"}
+        threading.Thread(target=self._watch_mode, daemon=True).start()
+
+    def set_auto(self, config):
+        """Arm (config dict) or disarm (None) the auto-start on GUIDED."""
+        if config is not None:
+            parse_points(config.get("points"))           # refuse a bad list now, not at GUIDED
+            points = config.get("points")
+            config = {"frame": "relative" if config.get("frame") == "relative" else "absolute", "points": points,
+                      "pass_through": bool(config.get("pass_through")), "land": config.get("land") or None,
+                      "speed": float(config.get("speed", 0.3)), "tolerance": float(config.get("tolerance", 0.10)),
+                      "settle": float(config.get("settle", 1.0))}
+        with self.lock:
+            changed = (self.auto is None) != (config is None)
+            self.auto = config
+        if changed:
+            self._log("auto-start armed: switch to GUIDED on the radio to fly the figure" if config
+                      else "auto-start disarmed")
+
+    def _watch_mode(self):
+        previous = None
+        while True:
+            time.sleep(0.1)
+            st = self.fc.status()
+            mode = st["mode"] if st["age"] is not None and st["age"] < 3 else None
+            entered = mode == "GUIDED" and previous not in (None, "GUIDED")
+            previous = mode
+            with self.lock:
+                auto, running = self.auto, self.status_["state"] == "running"
+            if not (entered and auto and st["armed"]) or running:
+                continue
+            time.sleep(0.5)                           # let GUIDED take over, then start from here
+            try:
+                self.start(auto["points"], auto["speed"], auto["tolerance"], auto["settle"], auto["frame"],
+                           auto.get("pass_through", False), None, auto.get("land"))
+                self._log("auto-start: GUIDED engaged")
+            except ValueError as error:
+                self._log(f"auto-start refused (the drone just hovers in GUIDED): {error}")
+
+    def _log(self, text):
+        print(f"MISSION {time.strftime('%H:%M:%S')} {text}", flush=True)      # also in the backend log
+        with self.lock:
+            self.status_["message"] = text
+            self.status_["log"] = (self.status_["log"] + [f"{time.strftime('%H:%M:%S')} {text}"])[-30:]
+
+    def checks(self):
+        """Pre-flight checks the editor shows live: {name: (ok, detail)}."""
+        st = self.fc.status()
+        pos, odo_age = self.state.latest()
+        local, local_age = self.fc.local()
+        out = {
+            "fc": (st["age"] is not None and st["age"] < 3, "flight controller telemetry"),
+            "armed": (bool(st["armed"]), "armed"),
+            "guided": (st["mode"] == "GUIDED", "mode GUIDED" if st["mode"] == "GUIDED"
+                       else f"mode {st['mode'] or '?'}: switch to GUIDED on the radio"),
+            "lighthouse": (odo_age < self.ODOMETRY_MAX_AGE, f"lighthouse position {'%.1f s old' % odo_age if odo_age < 99 else 'missing'}"),
+        }
+        if pos and local and local_age < 2.0:
+            # The EKF position arrives a few times a second and late: compare it with the lighthouse
+            # positions of the moments it can refer to, and keep the best match. Both frames may differ
+            # by a constant (self.offset): what matters is the change from it.
+            _, at = self.fc.local_at()
+            candidates = self.state.recent(at - self.EKF_LAG_S, at + 0.05) or [(pos["x"], pos["y"], pos["z"])]
+            with self.lock:
+                off, frozen = self.offset, self.offset_frozen
+            shifted = lambda p: tuple(a + o for a, o in zip(world_to_ned(*p), off))
+            best = min(candidates, key=lambda p: math.dist(shifted(p), local))
+            gap = math.dist(shifted(best), local)
+            if not frozen:                                    # idle: follow the offset slowly (~2 s)
+                raw = tuple(l - w for l, w in zip(local, world_to_ned(*best)))
+                with self.lock:
+                    self.offset = tuple(o + 0.05 * (r - o) for o, r in zip(self.offset, raw))
+            ox, oy, oz = (a - b for a, b in zip(ned_to_world(*off), ned_to_world(0.0, 0.0, 0.0)))
+            note = (f" — EKF frame offset X {100 * ox:+.0f}, Y {100 * oy:+.0f}, Z {100 * oz:+.0f} cm, compensated"
+                    if math.dist(off, (0, 0, 0)) >= 0.05 else "")
+            out["agree"] = (gap < self.AGREE_M, f"EKF and lighthouse agree within {100 * gap:.0f} cm" + note)
+        else:
+            out["agree"] = (False, "EKF position (LOCAL_POSITION_NED) missing")
+        return {k: {"ok": ok, "detail": detail} for k, (ok, detail) in out.items()}
+
+    def set_limits(self, limits):
+        """Update the target limits (missing keys keep their value), clamped to LIMITS_BOUNDS."""
+        new = dict(self.limits)
+        for key, (low, high) in self.LIMITS_BOUNDS.items():
+            if limits.get(key) not in (None, ""):
+                new[key] = min(high, max(low, float(limits[key])))
+        if new["z_max"] < new["z_min"] + 0.1:
+            raise ValueError("the maximum height must be at least 0.1 m above the minimum")
+        with self.lock:
+            self.limits = new
+
+    def validate(self, points):
+        lim = self.limits
+        area = station_area(lim["margin"])
+        bad = []
+        for i, p in enumerate(points):
+            x, y, z = p
+            if z < lim["z_min"]:
+                bad.append(f"point {i + 1}: height {z:.2f} m is below the minimum height {lim['z_min']:.2f} m")
+            elif z > lim["z_max"]:
+                bad.append(f"point {i + 1}: height {z:.2f} m is above the maximum height {lim['z_max']:.2f} m")
+            if area and not (area[0] <= x <= area[1] and area[2] <= y <= area[3]):
+                bad.append(f"point {i + 1}: ({x:.2f}, {y:.2f}) outside the area between the stations "
+                           f"X {area[0]:.2f}..{area[1]:.2f}, Y {area[2]:.2f}..{area[3]:.2f}")
+        return bad
+
+    PASS_RADIUS = 0.15            # pass-through: go on to the next point once this close [m]
+    MAX_HOLD_S = 600.0            # longest hold at a point (hover studies) [s]
+    TAKEOFF_CLIMB = (0.3, 2.0)    # allowed climb of the automatic take-off [m]
+    LIFTED_M = 0.15               # above the start height = airborne: a failure then holds instead of disarming
+    COUNTDOWN_S = 3
+
+    def launch_checks(self):
+        """Checks for INIZIO (take off from the ground): {name: {ok, detail}}."""
+        st = self.fc.status()
+        c = self.checks()
+        seeing = self.state.stations_seeing()
+        need = int(round(self.limits.get("min_stations", 1)))   # stations that must see >= 3 sensors (editor setting)
+        out = {"fc": c["fc"],
+               "ground": {"ok": st["armed"] is False and st["landed"] in (None, 1),
+                          "detail": "on the ground, disarmed" if st["armed"] is False and st["landed"] in (None, 1)
+                          else "already armed or flying: use Start instead"},
+               "radio": {"ok": bool(st["radio"]), "detail": "radio on: the mode switch takes over at any time" if st["radio"]
+                         else "no radio (RC input): switch the transmitter on before taking off"},
+               "lighthouse": c["lighthouse"],
+               "stations": {"ok": seeing is not None and seeing >= need,
+                            "detail": "no lighthouse angle data" if seeing is None else
+                            f"{seeing} station(s) see the drone well (minimum {need})"
+                            + ("" if seeing >= need else ": take off where more stations see it")
+                            + (" — with fewer than 3 the height may be wrong and jump at lift-off" if seeing < 3 else "")},
+               "agree": c["agree"],
+               "origin": {"ok": True, "detail": "EKF origin set" if st["origin"] else
+                          "no EKF origin (no GPS): INIZIO sets one before arming"}}
+        return out
+
+    def start(self, points, speed, tolerance, settle, frame="absolute", pass_through=False, takeoff=None, land=None):
+        """Fly `points`: room coordinates, or (frame "relative") offsets from where the drone is now.
+        takeoff {"climb": m, "hover": s}: INIZIO from the ground — countdown, GUIDED, arm, climb,
+        hover, then the points (relative ones from the hover point).
+        land {"descent": m/s, "at": "home" | "last" | "point", "x", "y" (room, for "point"), "ground_z"}:
+        after the last point fly at the current height above the landing spot, descend slowly and land.
+        home = the INIZIO start point (else ArduPilot's home); "last" = under the last point. ground_z:
+        room Z of the floor there (default: the ground the drone took off from)."""
+        with self.lock:
+            if self.status_["state"] == "running":
+                raise ValueError("a mission is already running")
+        points, yaws = parse_points(points)
+        if len(points) > 50:
+            raise ValueError("at most 50 points")
+        pos, age = self.state.latest()
+        if pos is None or age > self.ODOMETRY_MAX_AGE:
+            raise ValueError("no fresh lighthouse position")
+        launch = None
+        base = (pos["x"], pos["y"], pos["z"])
+        if takeoff:
+            climb = float(takeoff.get("climb", 1.0))
+            hover = min(10.0, max(0.0, float(takeoff.get("hover", 3.0))))
+            if not self.TAKEOFF_CLIMB[0] <= climb <= self.TAKEOFF_CLIMB[1]:
+                raise ValueError(f"take-off climb must be {self.TAKEOFF_CLIMB[0]}..{self.TAKEOFF_CLIMB[1]} m")
+            if base[2] + climb > self.limits["z_max"]:
+                raise ValueError(f"take-off would reach Z {base[2] + climb:.2f} m, above the max height {self.limits['z_max']:.2f} m")
+            launch = {"climb": climb, "hover": hover, "relative": points if frame == "relative" else None}
+            base = (base[0], base[1], base[2] + climb)    # where the figure starts
+            checks = self.launch_checks()
+        else:
+            checks = self.checks()
+        planned = [[round(b + d, 3) for b, d in zip(base, p)] for p in points] if frame == "relative" else points
+        bad = self.validate(planned)
+        if bad:
+            raise ValueError("; ".join(bad))
+        failed = [c["detail"] for c in checks.values() if not c["ok"]]
+        if failed:
+            raise ValueError("not ready: " + "; ".join(failed))
+        if land:
+            self._landing_spec(land, planned)              # refuse a bad landing spot before starting
+        speed = min(self.MAX_SPEED, max(0.1, float(speed)))
+        tolerance = min(0.5, max(0.03, float(tolerance)))
+        settle = min(self.MAX_HOLD_S, max(0.0, float(settle)))
+        with self.lock:
+            self.status_.update(state="running", points=planned, leg=None if launch else 0, distance=None, log=[],
+                                area=station_area(self.limits["margin"]), phase="countdown" if launch else "points",
+                                countdown=None, start_z=pos["z"], target=None, hold_left=None, takeoff_sent=False,
+                                launch_home=None, land_to=None, land_name=None, yaws=None)
+        self.stop_event.clear()
+        if land:
+            land = self._landing_spec(land, planned)
+        self.thread = threading.Thread(target=self._run, args=(planned, speed, tolerance, settle, bool(pass_through), launch, land,
+                                                                yaws, frame), daemon=True)
+        self.thread.start()
+
+    def _on_ground(self):
+        """Not yet lifted off: still landed for ArduPilot, or close to the start height."""
+        st = self.fc.status()
+        pos, _ = self.state.latest()
+        with self.lock:
+            z0 = self.status_.get("start_z")
+        return st["landed"] == 1 or (pos is not None and z0 is not None and pos["z"] < z0 + self.LIFTED_M)
+
+    def _abort_launch(self, text):
+        """A take-off failed or was stopped: on the ground disarm, in the air hover where it is. Once
+        the take-off command was accepted it never disarms (2026-10-26 14:19: a late lighthouse
+        position during the climb made the bridge send disarms to a flying drone; ArduPilot refused)."""
+        if not self.fc.status()["armed"]:
+            self._finish("aborted", text + " — not armed, motors never started")
+            return
+        with self.lock:
+            sent = self.status_.get("takeoff_sent")
+        if not sent and self._on_ground():
+            text += " — disarmed on the ground" if self.fc.disarm_until_confirmed() else \
+                " — STILL ARMED (no answer to the disarm for 5 s): DISARM ON THE RADIO"
+        else:
+            self._hold_here()
+            text += " — hovering here in GUIDED: take over on the radio"
+        self._finish("aborted", text)
+
+    def stop(self, reason="stopped from the editor"):
+        if self.thread and self.thread.is_alive():
+            self.stop_event.set()
+            self.thread.join(timeout=3.0)
+        with self.lock:
+            running = self.status_["state"] == "running"
+            phase = self.status_.get("phase")
+        if running and phase in ("countdown", "arming", "takeoff"):
+            self._abort_launch(reason)
+        elif running:
+            self._hold_here()
+            self._finish("aborted", reason)
+
+    def _launch(self, climb, hover):
+        """INIZIO: countdown, GUIDED, arm, climb `climb` m, hover `hover` s. False: the mission ends."""
+        for k in range(self.COUNTDOWN_S, 0, -1):
+            with self.lock:
+                self.status_["countdown"] = k
+            self._log(f"take-off in {k} s (Stop cancels)")
+            if self.stop_event.wait(1.0):
+                return False
+        with self.lock:
+            self.status_.update(countdown=None, phase="arming")
+        if self.fc.status()["mode"] != "GUIDED":
+            result = self.fc.set_mode(4)
+            deadline = time.monotonic() + 2.0
+            while self.fc.status()["mode"] != "GUIDED" and time.monotonic() < deadline:
+                time.sleep(0.1)
+            if self.fc.status()["mode"] != "GUIDED":
+                self._abort_launch(f"could not switch to GUIDED (result {result})")
+                return False
+        if not self.fc.status()["origin"]:
+            # No EKF origin (lat/lon 0 in GLOBAL_POSITION_INT): the take-off would be refused (FAILED).
+            deadline = time.monotonic() + 4.0
+            while not self.fc.status()["origin"] and time.monotonic() < deadline:
+                self.fc.set_origin()
+                time.sleep(0.5)
+            if not self.fc.status()["origin"]:
+                self._abort_launch("no EKF origin and the flight controller did not take one "
+                                   "(set it in Mission Planner: right click on the map → Set EKF Origin here)")
+                return False
+            self._log("EKF origin set (none before, no GPS): home will be where the drone is armed")
+        self._log("GUIDED: arming")
+        result = self.fc.arm(True)
+        deadline = time.monotonic() + 3.0
+        while not self.fc.status()["armed"] and time.monotonic() < deadline:
+            time.sleep(0.1)
+        if not self.fc.status()["armed"]:
+            text = self.fc.status_text()
+            self._abort_launch(f"arming refused (result {result})" + (f" — FC says: {text}" if text else ""))
+            return False
+        time.sleep(0.6)                                       # home is set at arming: let GLOBAL_POSITION_INT catch up
+        pos, _ = self.state.latest()
+        z0 = pos["z"]
+        alt = self.fc.status()["alt"]                         # altitude above home now (GLOBAL_POSITION_INT)
+        if alt is None:
+            self._abort_launch("no altitude from the flight controller (GLOBAL_POSITION_INT): cannot aim the take-off")
+            return False
+        with self.lock:
+            self.status_.update(phase="takeoff", start_z=z0, launch_home=[pos["x"], pos["y"], pos["z"]])
+        self._log(f"armed (arm result {result}): climbing {climb:.2f} m (Z {z0:.2f} -> {z0 + climb:.2f} m, "
+                  f"take-off to {alt + climb:.2f} m above home)")
+
+        local0, _ = self.fc.local()
+        d0 = local0[2] if local0 else None                   # EKF "down" at the start: ArduPilot climbs in this frame
+
+        def ekf_up():
+            loc, age = self.fc.local()
+            return d0 - loc[2] if loc and d0 is not None and age < 1.0 else None
+
+        def lifting():
+            p, _ = self.state.latest()
+            up = ekf_up()
+            return (self.fc.status()["landed"] in (2, 3) or (p is not None and p["z"] > z0 + 0.05)
+                    or (up is not None and up > 0.05))
+        result = self.fc.takeoff(alt + climb, lifting)
+        if result not in (mavlink2.MAV_RESULT_ACCEPTED, "done"):
+            # A repeated NAV_TAKEOFF is refused once the first one (answer lost) has started the climb:
+            # look before calling it a failure, never disarm a drone that is lifting off.
+            end = time.monotonic() + 1.5
+            while time.monotonic() < end and not lifting():
+                time.sleep(0.1)
+            if lifting():
+                self._log(f"take-off: answer {result}, but the drone is climbing — going on")
+                result = "done"
+        if result not in (mavlink2.MAV_RESULT_ACCEPTED, "done"):
+            names = {None: "no answer from the flight controller (Wi-Fi link?)", 4: "FAILED (on the ground? higher than now?)",
+                     2: "DENIED", 3: "UNSUPPORTED", 1: "TEMPORARILY REJECTED"}
+            text = self.fc.status_text()
+            self._abort_launch(f"take-off not started: {names.get(result, result)}" + (f" — FC says: {text}" if text else ""))
+            return False
+        with self.lock:
+            self.status_["takeoff_sent"] = True
+        # Done = ArduPilot's own climb (EKF) reached, as ArduPilot judges it; or the lighthouse height
+        # has stopped rising after at least half the climb (the EKF frame may sit off the lighthouse:
+        # 2026-10-26 14:21 the lighthouse rose 1.35 m of 1.50 and the old check waited until the timeout).
+        started, failing_since, reached = time.monotonic(), None, None
+        timeout = 8.0 + climb / 0.25
+        while True:
+            if self.stop_event.wait(0.1):
+                return False
+            now = time.monotonic()
+            st = self.fc.status()
+            if st["mode"] != "GUIDED" or not st["armed"]:
+                self._finish("aborted", f"during take-off the pilot took over (mode {st['mode']}, "
+                                        f"{'armed' if st['armed'] else 'disarmed'})")
+                return False
+            checks = self.checks()
+            failing = [checks[n]["detail"] for n in ("lighthouse", "fc") if not checks[n]["ok"]]
+            if failing:
+                failing_since = failing_since or now
+                if now - failing_since >= 3.0:            # ArduPilot flies the climb on its EKF meanwhile
+                    self._abort_launch("during take-off: " + "; ".join(failing))
+                    return False
+                continue
+            failing_since = None
+            pos, _ = self.state.latest()
+            up = ekf_up()
+            lh_up = pos["z"] - z0
+            earlier = self.state.recent(now - 1.3, now - 0.7)
+            steady = bool(earlier) and abs(pos["z"] - sum(p[2] for p in earlier) / len(earlier)) < 0.04
+            with self.lock:
+                self.status_["distance"] = max(0.0, climb - (up if up is not None else lh_up))
+            done = (up is not None and up >= climb - 0.10) or (lh_up >= 0.5 * climb and steady)
+            if done:
+                if reached is None:
+                    self._log(f"take-off reached: climbed {100 * lh_up:.0f} cm by the lighthouse"
+                              + (f", {100 * up:.0f} cm by the EKF" if up is not None else "") + f" (Z {pos['z']:.2f} m)")
+                reached = reached or now
+                if now - reached >= hover:
+                    self._log(f"take-off done: hovered {hover:.0f} s at Z {pos['z']:.2f} m")
+                    return self._measure_offset()
+            elif now - started > timeout:
+                self._abort_launch(f"take-off not completed in {timeout:.0f} s (Z {pos['z']:.2f} m, climbed {100 * lh_up:.0f} cm)")
+                return False
+
+    def _hold_here(self):
+        """Target = where the drone is now (only while still in GUIDED): it stops and hovers."""
+        local, age = self.fc.local()
+        st = self.fc.status()
+        if local and age < 2.0 and st["mode"] == "GUIDED":
+            try:
+                self.fc.goto_ned(*local, st["yaw"] or 0.0)
+            except (ValueError, OSError):
+                pass
+
+    MAX_OFFSET_M = 1.0            # horizontal EKF frame offset above this is not plausible
+
+    def _measure_offset(self, seconds=1.5):
+        """EKF minus lighthouse (NED) while the drone holds still, median of ~`seconds`; frozen for the
+        mission. Returns False (and ends the mission) if it is not plausible."""
+        samples, end = [], time.monotonic() + seconds
+        while time.monotonic() < end:
+            local, at = self.fc.local_at()
+            pos, age = self.state.latest()
+            if local and pos and age < self.ODOMETRY_MAX_AGE and time.monotonic() - at < 1.0:
+                cands = self.state.recent(at - self.EKF_LAG_S, at + 0.05) or [(pos["x"], pos["y"], pos["z"])]
+                w = [sum(c[k] for c in cands) / len(cands) for k in range(3)]
+                samples.append(tuple(l - n for l, n in zip(local, world_to_ned(*w))))
+            if self.stop_event.wait(0.1):
+                return False
+        if len(samples) < 5:
+            self._hold_here()
+            self._finish("aborted", "no EKF / lighthouse positions to compare: hovering")
+            return False
+        med = tuple(sorted(s[k] for s in samples)[len(samples) // 2] for k in range(3))
+        spread = max(math.dist(s, med) for s in samples)
+        with self.lock:
+            self.offset, self.offset_frozen = med, True
+        ox, oy, oz = (a - b for a, b in zip(ned_to_world(*med), ned_to_world(0.0, 0.0, 0.0)))
+        # Any height offset is fine: the EKF puts its height zero where the drone is armed (2026-10-26: Z
+        # offsets of 100-110 cm, taking off from Z -1.00, very steady — a fixed 1 m limit refused them).
+        # Horizontally the frames should coincide; and the offset must be steady to be trusted.
+        problem = (f"unsteady (it varied by {100 * spread:.0f} cm while measuring; keep the drone still)" if spread > 0.15 else
+                   f"horizontal part {100 * math.hypot(ox, oy):.0f} cm, over {100 * self.MAX_OFFSET_M:.0f} cm" if math.hypot(ox, oy) > self.MAX_OFFSET_M
+                   else None)
+        if problem:
+            self._hold_here()
+            self._finish("aborted", f"EKF frame offset X {100 * ox:+.0f}, Y {100 * oy:+.0f}, Z {100 * oz:+.0f} cm: {problem} — hovering")
+            return False
+        if math.dist(med, (0, 0, 0)) >= 0.05:
+            self._log(f"EKF frame offset from the lighthouse: X {100 * ox:+.0f}, Y {100 * oy:+.0f}, Z {100 * oz:+.0f} cm "
+                      "— compensated in the targets")
+        return True
+
+    def _goto(self, x, y, z, yaw):
+        """GUIDED target for a room point, in the EKF frame (lighthouse NED + the measured offset)."""
+        with self.lock:
+            off = self.offset
+        self.fc.goto_ned(*(a + o for a, o in zip(world_to_ned(x, y, z), off)), yaw)
+
+    def _finish(self, state, text):
+        self._log(text)
+        with self.lock:
+            self.offset_frozen = False
+            self.status_.update(state=state, distance=None, hold_left=None)
+
+    LAND_ABOVE_M = 0.30           # the slow GUIDED descent ends this high above home; LAND does the rest
+
+    def _fly_to(self, x, y, z, yaw, tol, timeout, what, horizontal=False, land_on_loss=False):
+        """GUIDED target with the usual guards until within `tol` (horizontal only if asked). False: ended.
+        land_on_loss (the last descent): a failing check returns True, so the caller lands at once
+        instead of hovering low without a position."""
+        started = sent = time.monotonic()
+        self._goto(x, y, z, yaw)
+        failing_since = None
+        while True:
+            if self.stop_event.wait(0.1):
+                return False
+            now = time.monotonic()
+            st = self.fc.status()
+            if st["mode"] != "GUIDED" or not st["armed"]:
+                self._finish("aborted", f"{what}: pilot took over (mode {st['mode']})")
+                return False
+            checks = self.checks()
+            failing = [checks[n]["detail"] for n in ("lighthouse", "agree", "fc") if not checks[n]["ok"]]
+            if failing:
+                failing_since = failing_since or now
+                if now - failing_since >= self.PERSIST_S:
+                    if land_on_loss:
+                        self._log(f"{what}: {'; '.join(failing)} — landing here (LAND)")
+                        return True
+                    self._hold_here()
+                    self._finish("aborted", f"{what} stopped, hovering: {'; '.join(failing)}")
+                    return False
+            else:
+                failing_since = None
+            pos, _ = self.state.latest()
+            d = math.dist((pos["x"], pos["y"]), (x, y)) if horizontal else math.dist((pos["x"], pos["y"], pos["z"]), (x, y, z))
+            with self.lock:
+                self.status_["distance"] = d
+            if d <= tol:
+                return True
+            if now - started > timeout:
+                self._hold_here()
+                self._finish("aborted", f"{what}: not reached in {timeout:.0f} s ({100 * d:.0f} cm away) — hovering")
+                return False
+            if now - sent > 1.0:
+                self._goto(x, y, z, yaw)
+                sent = now
+
+    def _landing_spec(self, land, planned):
+        """Checked landing request (see start): {"descent", "at", "x", "y", "ground_z" or None}."""
+        at = land.get("at") or "home"
+        if at not in ("home", "last", "point"):
+            raise ValueError(f"unknown landing spot '{at}'")
+        out = {"descent": min(0.5, max(0.05, float(land.get("descent", 0.2)))), "at": at, "x": None, "y": None,
+               "ground_z": None}
+        if land.get("ground_z") is not None:
+            out["ground_z"] = float(land["ground_z"])
+            if not math.isfinite(out["ground_z"]):
+                raise ValueError("landing ground Z is not a number")
+        if at == "point":
+            out["x"], out["y"] = float(land.get("x")), float(land.get("y"))
+            if not (math.isfinite(out["x"]) and math.isfinite(out["y"])):
+                raise ValueError("give the landing point as X, Y")
+            bad = self.validate([[out["x"], out["y"], planned[-1][2]]])   # flown at the last point's height
+            if bad:
+                raise ValueError("landing point: " + "; ".join(bad))
+        if out["ground_z"] is not None and out["ground_z"] + self.LAND_ABOVE_M > planned[-1][2]:
+            raise ValueError(f"landing ground Z {out['ground_z']:.2f} m is not below the last point (Z {planned[-1][2]:.2f} m)")
+        return out
+
+    def _landing_spot(self, land, last):
+        """(x, y, ground Z) in room coordinates, and a name for the log; None if the ground is unknown."""
+        home = self._home_room()
+        ground = land["ground_z"] if land["ground_z"] is not None else (home[2] if home else None)
+        if land["at"] == "home":
+            return (home, "home") if home else (None, "home")
+        x, y = (last[0], last[1]) if land["at"] == "last" else (land["x"], land["y"])
+        name = "the last point" if land["at"] == "last" else "the landing point"
+        return ((x, y, ground) if ground is not None else None), name
+
+    def _return_and_land(self, home, speed, descent, yaw, name="home"):
+        """Above `home` (room point: x, y, ground Z) at the current height, slow descent to LAND_ABOVE_M
+        over it, then LAND (ArduPilot lands and disarms). Lighthouse lost in the descent: LAND at once."""
+        pos, _ = self.state.latest()
+        hx, hy, hz = home
+        with self.lock:
+            self.status_.update(phase="return", target=[hx, hy, pos["z"]], hold_left=None, land_to=[hx, hy, hz],
+                                land_name=name)
+        dist = math.dist((pos["x"], pos["y"]), (hx, hy))
+        self._log(f"to {name}: ({hx:.2f}, {hy:.2f}) at Z {pos['z']:.2f} m, {dist:.2f} m away, ground there Z {hz:.2f} m")
+        self.fc.set_speed(speed)
+        if not self._fly_to(hx, hy, pos["z"], yaw, 0.10, 10.0 + 2.0 * dist / speed, f"to {name}", horizontal=True):
+            return
+        low = hz + self.LAND_ABOVE_M
+        with self.lock:
+            self.status_.update(phase="descend", target=[hx, hy, low])
+        pos, _ = self.state.latest()
+        if pos["z"] > low + 0.05:
+            self._log(f"descending at {100 * descent:.0f} cm/s to Z {low:.2f} m ({100 * self.LAND_ABOVE_M:.0f} cm above the ground)")
+            self._goto(hx, hy, low, yaw)
+            self.fc.set_speed(descent)                     # after the target: climb / descent speed too
+            if not self._fly_to(hx, hy, low, yaw, 0.06, 10.0 + (pos["z"] - low) / descent * 1.5, "descent",
+                                land_on_loss=True):
+                return
+        with self.lock:
+            self.status_.update(phase="land")
+        result = self.fc.land()
+        deadline = time.monotonic() + 2.5                    # the heartbeat (1 Hz) shows the new mode
+        while self.fc.status()["mode"] != "LAND" and time.monotonic() < deadline:
+            time.sleep(0.1)
+        if self.fc.status()["mode"] != "LAND":
+            self._hold_here()
+            self._finish("aborted", f"LAND refused (result {result}): hovering above {name} — land on the radio")
+            return
+        self._log("LAND: touching down (LAND_SPEED), ArduPilot disarms on the ground")
+        end = time.monotonic() + 30.0
+        while time.monotonic() < end:
+            if self.stop_event.wait(0.2):
+                return
+            st = self.fc.status()
+            if not st["armed"]:
+                self._finish("done", "mission complete: landed and disarmed")
+                return
+            if st["mode"] != "LAND":
+                self._finish("aborted", f"landing: pilot took over (mode {st['mode']})")
+                return
+        self._finish("done", "mission complete: still in LAND after 30 s (on the ground? disarm on the radio)")
+
+    def _home_room(self):
+        """Home as a room point: the INIZIO start point, else ArduPilot's HOME_POSITION (EKF frame, minus
+        the measured offset). None if unknown."""
+        with self.lock:
+            launch_home = self.status_.get("launch_home")
+            off = self.offset
+        if launch_home:
+            return tuple(launch_home)
+        home = self.fc.home()
+        if home is None:
+            return None
+        return ned_to_world(*(h - o for h, o in zip(home, off)))
+
+    YAW_TOL_DEG = 10.0            # a point with a yaw is reached when the heading is this close too
+
+    def _turn_to(self, x, y, z, yaw, what):
+        """Turn on the spot (GUIDED target at the room point x, y, z with the new yaw) until the heading is
+        within YAW_TOL_DEG, with the usual guards. False: the mission ended (pilot, checks, timeout)."""
+        st = self.fc.status()
+        if st["yaw"] is not None and abs(_wrap_deg(st["yaw"] - yaw)) <= self.YAW_TOL_DEG:
+            return True
+        delta = abs(_wrap_deg(st["yaw"] - yaw)) if st["yaw"] is not None else 180.0
+        timeout = 6.0 + delta / 15.0               # ArduPilot turns at ~30-90 deg/s in GUIDED
+        with self.lock:
+            self.status_.update(phase="turn", target=[x, y, z], turn_to=round(ned_yaw_to_room(yaw), 1))
+        self._log(f"{what}: turning on the spot to {ned_yaw_to_room(yaw):.0f} deg (room), {delta:.0f} deg")
+        started = sent = time.monotonic()
+        self._goto(x, y, z, yaw)
+        failing_since = None
+        while True:
+            if self.stop_event.wait(0.1):
+                return False
+            now = time.monotonic()
+            st = self.fc.status()
+            if st["mode"] != "GUIDED" or not st["armed"]:
+                self._finish("aborted", f"{what} turn: pilot took over (mode {st['mode']})")
+                return False
+            checks = self.checks()
+            failing = [checks[n]["detail"] for n in ("lighthouse", "agree", "fc") if not checks[n]["ok"]]
+            if failing:
+                failing_since = failing_since or now
+                if now - failing_since >= self.PERSIST_S:
+                    self._hold_here()
+                    self._finish("aborted", f"{what} turn stopped, holding position: {'; '.join(failing)}")
+                    return False
+            else:
+                failing_since = None
+            off = abs(_wrap_deg(st["yaw"] - yaw)) if st["yaw"] is not None else None
+            with self.lock:
+                self.status_["distance"] = None
+                self.status_["yaw_off"] = None if off is None else round(off, 1)
+            if off is not None and off <= self.YAW_TOL_DEG:
+                return True
+            if now - started > timeout:
+                self._hold_here()
+                self._finish("aborted", f"{what}: turn not done in {timeout:.0f} s ({off:.0f} deg off) — holding position"
+                             if off is not None else f"{what}: no heading from the flight controller — holding position")
+                return False
+            if now - sent > 1.0:
+                self._goto(x, y, z, yaw)
+                sent = now
+
+    def _run(self, points, speed, tolerance, settle, pass_through=False, launch=None, land=None, yaws=None,
+             frame="absolute"):
+        """Take off if asked (INIZIO), then fly the points. pass_through: every point but the last only
+        has to be passed within PASS_RADIUS (no hold), so curves of many points are flown without stopping.
+        yaws: per point, room yaw [deg] (frame "relative": turn from the heading at the start, + =
+        counter-clockwise) or None = keep the heading held so far."""
+        yaws = yaws or [None] * len(points)
+        try:
+            if launch:
+                if not self._launch(launch["climb"], launch["hover"]):
+                    return
+                if launch["relative"]:                # from the hover point the drone really reached
+                    pos, _ = self.state.latest()
+                    points = [[round(b + d, 3) for b, d in zip((pos["x"], pos["y"], pos["z"]), p)] for p in launch["relative"]]
+                    bad = self.validate(points)
+                    if bad:
+                        self._hold_here()
+                        self._finish("aborted", "from the hover point the figure breaks the limits: " + "; ".join(bad))
+                        return
+            elif not self._measure_offset(1.0):           # Start: hovering in GUIDED
+                return
+            with self.lock:
+                self.status_.update(points=points, leg=0, phase="points")
+            yaw = self.fc.status()["yaw"] or 0.0      # keep the heading the drone has now
+            start_yaw = yaw
+            targets = [None if a is None else room_yaw_to_ned(a) if frame == "absolute" else _wrap_deg(start_yaw - a)
+                       for a in yaws]
+            with self.lock:
+                self.status_["yaws"] = [None if t is None else round(ned_yaw_to_room(t), 1) for t in targets]
+            self._log(f"start: {len(points)} points at {speed:.2f} m/s, yaw {ned_yaw_to_room(yaw):.0f} deg (room)"
+                      + (", turning at some points" if any(t is not None for t in targets) else ", held")
+                      + (", passing through the points" if pass_through else ""))
+            pos, _ = self.state.latest()
+            here = (pos["x"], pos["y"], pos["z"])     # where the drone holds while it turns
+            for leg, (x, y, z) in enumerate(points):
+                last = leg == len(points) - 1
+                leg_tol = tolerance if last or not pass_through else max(tolerance, self.PASS_RADIUS)
+                leg_settle = settle if last or not pass_through else 0.0
+                turn = targets[leg] is not None
+                check_yaw = turn and (last or not pass_through)
+                with self.lock:
+                    self.status_["leg"] = leg
+                    self.status_["hold_left"] = None
+                if turn:
+                    # Turn first, holding where it is, then fly there with the new heading. Points
+                    # flown through (curves) turn on the way instead, without stopping.
+                    if check_yaw and not self._turn_to(*here, targets[leg], f"point {leg + 1}"):
+                        return
+                    yaw = targets[leg]                    # held from here on, also for the landing
+                with self.lock:
+                    self.status_["target"] = [x, y, z]
+                    self.status_["phase"] = "points"
+                pos, _ = self.state.latest()
+                distance = math.dist((pos["x"], pos["y"], pos["z"]), (x, y, z))
+                timeout = 8.0 + 2.0 * distance / speed + (8.0 if turn else 0.0)
+                self._log(f"point {leg + 1}/{len(points)}: ({x:.2f}, {y:.2f}, {z:.2f}), {distance:.2f} m away"
+                          + (f", yaw {ned_yaw_to_room(yaw):.0f} deg (room)" if turn else ""))
+                started = sent = time.monotonic()
+                self._goto(x, y, z, yaw)
+                self.fc.set_speed(speed)              # after the target: it would reset a speed sent before
+                inside_since = failing_since = None
+                while True:
+                    if self.stop_event.wait(0.1):
+                        return
+                    now = time.monotonic()
+                    st = self.fc.status()
+                    if st["mode"] != "GUIDED" or not st["armed"]:
+                        self._finish("aborted", f"pilot took over (mode {st['mode']}, {'armed' if st['armed'] else 'disarmed'})")
+                        return
+                    checks = self.checks()
+                    failing = [checks[n]["detail"] for n in ("lighthouse", "agree", "fc") if not checks[n]["ok"]]
+                    if failing:
+                        failing_since = failing_since or now
+                        if now - failing_since >= self.PERSIST_S:
+                            self._hold_here()
+                            self._finish("aborted", f"stopped, holding position: {'; '.join(failing)}")
+                            return
+                    else:
+                        failing_since = None
+                    pos, _ = self.state.latest()
+                    d = math.dist((pos["x"], pos["y"], pos["z"]), (x, y, z))
+                    with self.lock:
+                        self.status_["distance"] = d
+                    # Arrived = first time within the radius; the hold then runs for leg_settle seconds
+                    # whatever small excursions the drone makes (a long hold is the hover being studied).
+                    yaw_ok = not check_yaw or st["yaw"] is None or abs(_wrap_deg(st["yaw"] - yaw)) <= self.YAW_TOL_DEG
+                    if inside_since is None and d <= leg_tol and yaw_ok:
+                        inside_since = now
+                        if leg_settle >= 5:
+                            self._log(f"point {leg + 1}: arrived, holding {leg_settle:.0f} s")
+                    if inside_since is not None:
+                        with self.lock:
+                            self.status_["hold_left"] = max(0.0, leg_settle - (now - inside_since))
+                        if now - inside_since >= leg_settle:
+                            break
+                    elif now - started > timeout:
+                        self._hold_here()
+                        off_yaw = f", heading {abs(_wrap_deg(st['yaw'] - yaw)):.0f} deg off" if check_yaw and st["yaw"] is not None else ""
+                        self._finish("aborted", f"point {leg + 1} not reached in {timeout:.0f} s ({100 * d:.0f} cm away{off_yaw}): holding position")
+                        return
+                    if now - sent > 1.0:              # repeat the target and speed: a lost packet is harmless
+                        self._goto(x, y, z, yaw)
+                        self.fc.set_speed(speed)
+                        sent = now
+                self._log(f"point {leg + 1} reached")
+                here = (x, y, z)
+            if land:
+                spot, name = self._landing_spot(land, points[-1])
+                if spot is None:
+                    self._hold_here()
+                    self._finish("done", f"mission complete, but the ground at {name} is unknown (no home): "
+                                         "hovering at the last point — land on the radio")
+                    return
+                self._return_and_land(spot, speed, land["descent"], yaw, name)
+                return
+            self._finish("done", "mission complete: hovering at the last point (GUIDED) — take over on the radio")
+        except Exception as error:  # link or socket trouble: stop where we are
+            with self.lock:
+                phase = self.status_.get("phase")
+            if phase in ("countdown", "arming", "takeoff"):
+                self._abort_launch(f"{type(error).__name__}: {error}")
+            else:
+                self._hold_here()
+                self._finish("error", f"{type(error).__name__}: {error}")
+
+    def snapshot(self):
+        with self.lock:
+            out = dict(self.status_)
+        out["checks"] = self.checks()
+        out["launch_checks"] = self.launch_checks()
+        out["area"] = station_area(self.limits["margin"])
+        out["z_range"] = [self.limits["z_min"], self.limits["z_max"]]
+        out["limits"] = dict(self.limits)
+        out["stations_area"] = station_area(0.0)
+        with self.lock:
+            out["auto"] = self.auto
+        return out
 
 
 class CaptureManager:
@@ -403,7 +2000,7 @@ class CaptureManager:
             self.bs_last[record["base_station_id"]] = now
         if len(records) >= 2:
             self.live_records, self.live_at = records, now
-        complete = len(records) == lh2cap.NUM_BS
+        complete = len(records) >= lh2cap.MIN_BS  # at least two stations see all four sensors
         plausible = complete and self._plausible(records)
         self.recent = [r for r in self.recent if now - r[0] < 2.0] + [(now, complete, plausible)]
         cap = self.active
@@ -1120,16 +2717,22 @@ class GcsEncoder:
 
     def request_streams(self, sysid, compid):
         frames = []
-        for stream_id in (mavlink2.MAV_DATA_STREAM_POSITION, mavlink2.MAV_DATA_STREAM_EXTRA3):
+        # POSITION + EXTRA3 (EKF status) for tracking; EXTENDED_STATUS (battery, GPS, waypoint),
+        # EXTRA1 (attitude) and EXTRA2 (VFR_HUD) for the editor's HUD; RC_CHANNELS (sticks) for
+        # the position-hold accuracy.
+        for stream_id, rate in ((mavlink2.MAV_DATA_STREAM_POSITION, 4), (mavlink2.MAV_DATA_STREAM_EXTRA3, 4),
+                                (mavlink2.MAV_DATA_STREAM_EXTENDED_STATUS, 2),
+                                (mavlink2.MAV_DATA_STREAM_EXTRA1, 10), (mavlink2.MAV_DATA_STREAM_EXTRA2, 4),
+                                (mavlink2.MAV_DATA_STREAM_RC_CHANNELS, 5)):
             frames.append(
                 mavlink2.MAVLink_request_data_stream_message(
-                    sysid, compid, stream_id, 4, 1
+                    sysid, compid, stream_id, rate, 1
                 ).pack(self.mav)
             )
         return frames
 
 
-def udp_receiver(state, capture, listen_host, listen_port):
+def udp_receiver(state, capture, ootx, fc, listen_host, listen_port, track=None):
     parser = mavlink2.MAVLink(None)
     parser.robust_parsing = True
     encoder = GcsEncoder()
@@ -1151,6 +2754,7 @@ def udp_receiver(state, capture, listen_host, listen_port):
             print(capture.udp_error, flush=True)
             return
         udp.settimeout(0.1)
+        fc.attach(udp, encoder)
         print(f"MAVLink UDP in ascolto su {listen_host}:{listen_port}")
 
         while True:
@@ -1188,6 +2792,7 @@ def udp_receiver(state, capture, listen_host, listen_port):
                 if message is None:
                     continue
                 kind = message.get_type()
+                fc.feed(message, address, kind)
 
                 if kind == "HEARTBEAT" and message.type != mavlink2.MAV_TYPE_GCS:
                     sysid = message.get_srcSystem()
@@ -1202,7 +2807,16 @@ def udp_receiver(state, capture, listen_host, listen_port):
 
                 if kind == "TUNNEL":
                     if message.payload_type == 0x4C48:
-                        capture.feed(bytes(message.payload[:message.payload_length]))
+                        payload = bytes(message.payload[:message.payload_length])
+                        if payload[:2] == b"LO":  # the drone's own OOTX decode
+                            decoded = lh2cap.parse_lh2_ootx(payload) if lh2cap else None
+                            if decoded:
+                                ootx.feed_wireless(decoded)
+                        else:
+                            capture.feed(payload)
+                            snap = lh2cap.parse_lh2_tunnel(payload) if lh2cap else None
+                            if snap:
+                                state.set_visibility(snap["valid_mask"], snap.get("n_bs", 2), snap.get("ages_ms"))
                     continue
 
                 if kind != "ODOMETRY":
@@ -1210,12 +2824,23 @@ def udp_receiver(state, capture, listen_host, listen_port):
                 if message.frame_id != 20 or message.child_frame_id != 12:
                     continue
 
+                # Undo main.c: world (X, Y left, Z up) -> FRD -> turned by the +X heading.
+                north, east = float(message.x), float(message.y)
                 position = {
-                    "x": float(message.x),
-                    "y": float(message.y),
+                    "x": north * WORLD_HEADING[0] + east * WORLD_HEADING[1],
+                    "y": north * WORLD_HEADING[1] - east * WORLD_HEADING[0],
                     "z": -float(message.z),
                 }
+                # Yaw (main.c: clockwise about down, + the +X heading) -> world, CCW from +X.
+                qw, qz = float(message.q[0]), float(message.q[3])
+                if math.isfinite(qw) and math.isfinite(qz) and (qw or qz):
+                    yaw_ned = 2.0 * math.atan2(qz, qw)
+                    heading = math.atan2(WORLD_HEADING[1], WORLD_HEADING[0])
+                    world = math.degrees(heading - yaw_ned)
+                    position["yaw"] = (world + 180.0) % 360.0 - 180.0
                 sequence = state.publish(position)
+                if track:
+                    track.add(position)
                 if sequence == 1 or sequence % 10 == 0:
                     print(
                         "ODOMETRY "
@@ -1224,7 +2849,7 @@ def udp_receiver(state, capture, listen_host, listen_port):
                     )
 
 
-def make_handler(state, capture):
+def make_handler(state, capture, ootx, fc, mission, track, logtimer):
     class Handler(BaseHTTPRequestHandler):
         def _cors_headers(self):
             self.send_header("Access-Control-Allow-Origin", "*")
@@ -1269,6 +2894,22 @@ def make_handler(state, capture):
                     capture.set_target(host, int(arg("port", "14555")))
                 if action == "status":
                     pass
+                elif action.startswith("ootx/"):
+                    command = action[len("ootx/"):]
+                    if command == "ports":
+                        self._json({"ports": OotxReader.ports()})
+                        return
+                    if command == "start":
+                        ootx.start(arg("port"), float(arg("seconds", "120") or 120), int(arg("expected", "4") or 4))
+                    elif command == "stop":
+                        ootx.stop()
+                    elif command == "save":
+                        ootx.save(arg("source", "usb"))
+                    elif command != "status":
+                        self.send_error(404)
+                        return
+                    self._json(ootx.status())
+                    return
                 elif action == "runs":
                     self._json({"runs": list_runs(), "factory": load_factory_calibration()})
                     return
@@ -1311,7 +2952,8 @@ def make_handler(state, capture):
                 self._json({"error": str(error)}, 400)
                 return
             since, dsince = arg("since"), arg("dsince")
-            self._json(capture.status(set(load_factory_calibration()), int(since) if since.isdigit() else None,
+            self._json(capture.status(set(load_factory_calibration()) | ootx.wireless_ids(),
+                                      int(since) if since.isdigit() else None,
                                       int(dsince) if dsince.isdigit() else None))
 
         def do_POST(self):
@@ -1330,6 +2972,76 @@ def make_handler(state, capture):
             if request.path.startswith("/api/lh2/"):
                 self._lh2(request)
                 return
+            if request.path.startswith("/api/fc/mission/"):
+                action = request.path[len("/api/fc/mission/"):]
+                try:
+                    length = int(self.headers.get("Content-Length") or 0)
+                    body = json.loads(self.rfile.read(length) or b"{}") if 0 < length < 65536 else {}
+                    if body.get("limits"):
+                        mission.set_limits(body["limits"])
+                    if action == "limits":
+                        pass
+                    elif action == "start":
+                        mission.start(body.get("points", []), body.get("speed", 0.3),
+                                      body.get("tolerance", 0.10), body.get("settle", 1.0), body.get("frame", "absolute"),
+                                      bool(body.get("pass_through")), body.get("takeoff") or None, body.get("land") or None)
+                    elif action == "auto":
+                        mission.set_auto(body if body.get("enabled") else None)
+                    elif action == "stop":
+                        mission.stop()
+                    elif action != "status":
+                        self.send_error(404)
+                        return
+                    self._json(mission.snapshot())
+                except (ValueError, OSError, TypeError) as error:
+                    self._json(dict(mission.snapshot(), error=str(error)), 400)
+                return
+            if request.path.startswith("/api/fc/logtimer/"):
+                action = request.path[len("/api/fc/logtimer/"):]
+                query = parse_qs(request.query)
+                try:
+                    if action == "start":
+                        logtimer.start(query.get("delay", ["10"])[0], query.get("duration", ["40"])[0])
+                    elif action == "stop":
+                        logtimer.stop()
+                    elif action != "status":
+                        self.send_error(404)
+                        return
+                    self._json(logtimer.snapshot())
+                except (ValueError, OSError) as error:
+                    self._json(dict(logtimer.snapshot(), error=str(error)), 400)
+                return
+            if request.path.startswith("/api/track/"):
+                action = request.path[len("/api/track/"):]
+                query = parse_qs(request.query)
+                arg = lambda name: query.get(name, [""])[0].strip()
+                try:
+                    if action == "start":
+                        self._json(track.start(arg("name")))
+                    elif action == "stop":
+                        self._json(track.stop())
+                    elif action == "status":
+                        self._json(track.status())
+                    elif action == "list":
+                        self._json({"tracks": track.list(), "status": track.status()})
+                    elif action == "get":
+                        self._json(track.get(arg("name")))
+                    elif action == "delete":
+                        track.delete(arg("name"))
+                        self._json({"tracks": track.list(), "status": track.status()})
+                    else:
+                        self.send_error(404)
+                except (ValueError, OSError) as error:
+                    self._json({"error": str(error)}, 400)
+                return
+            if request.path == "/api/fc/param":
+                query = parse_qs(request.query)
+                value = query.get("value", [""])[0].strip()
+                try:
+                    self._json(fc.param(query.get("name", [""])[0].strip(), value if value else None))
+                except (ValueError, OSError) as error:
+                    self._json({"error": str(error)}, 400)
+                return
             if request.path != "/api/odometry":
                 self.send_error(404)
                 return
@@ -1345,7 +3057,8 @@ def make_handler(state, capture):
                 return
 
             state.set_target(host, port)
-            self._json(state.snapshot())
+            self._json(dict(state.snapshot(), vis=state.visibility_snapshot(), fc=fc.snapshot(), mission=mission.snapshot(), track=track.status(),
+                            logtimer=logtimer.snapshot()))
 
         def log_message(self, _format, *_args):
             pass
@@ -1391,16 +3104,22 @@ def main():
     # Import the solver modules (scipy) now, in the background, so the first live-position
     # request does not stall the HTTP replies for seconds while holding the capture lock.
     threading.Thread(target=lambda: __import__("locate_samples"), daemon=True).start()
+    ootx = OotxReader()
+    fc = FlightController()
+    mission = MissionRunner(state, fc)
+    track = TrackRecorder(fc, mission)
+    logtimer = LogTimer(fc)
     receiver = threading.Thread(
         target=udp_receiver,
-        args=(state, capture, args.udp_host, args.udp_port),
+        args=(state, capture, ootx, fc, args.udp_host, args.udp_port, track),
         daemon=True,
     )
     receiver.start()
 
-    server = ThreadingHTTPServer(("127.0.0.1", args.http_port), make_handler(state, capture))
+    server = ThreadingHTTPServer(("127.0.0.1", args.http_port), make_handler(state, capture, ootx, fc, mission, track, logtimer))
     print(f"HTTP API: http://127.0.0.1:{args.http_port}/api/odometry")
     print(f"Calibration sessions: {RUNS_DIR}")
+    print(f"Flight tracks: {TRACKS_DIR}")
     print(f"READY http://127.0.0.1:{args.http_port}", flush=True)  # the desktop app waits for this line
     print("Lascia aperta questa finestra mentre usi il Pose Editor.", flush=True)
     try:

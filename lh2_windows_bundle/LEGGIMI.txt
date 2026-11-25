@@ -1,4 +1,4 @@
-LH2 — bundle Windows (merge-autocalib-bitcraze @ 5553182)
+LH2 — bundle Windows (feat/four-basestations @ 0bcbac8)
 =====================================
 
 Avvio
