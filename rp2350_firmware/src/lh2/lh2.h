@@ -68,6 +68,10 @@ typedef struct {
     uint32_t lfsr_fail;  ///< polynomial found but the LFSR position search failed
     uint32_t decoded;    ///< sweeps decoded (polynomial + LFSR position)
     uint32_t corrected;  ///< ... of which accepted with 1-2 bit errors in the check bits
+    uint32_t short_ok;   ///< decoded from a short light pulse (LH2_SHORT_PULSES; counted in decoded too)
+    uint32_t burst_ok;   ///< summed light length [samples at 32 MHz] of the decoded captures
+    uint32_t burst_bad;  ///< ... and of the captures not decoded (no_poly)
+    uint32_t busy_us;    ///< time core 1 spent decoding this sensor's captures (wraps)
 } db_lh2_stats_t;
 
 //=========================== public ===========================================
@@ -96,6 +100,16 @@ void db_lh2_process_location(db_lh2_t *lh2);
  * @param[in]   mask    bit mask of the polynomials to search
  */
 void db_lh2_set_polynomial_mask(uint32_t mask);
+
+/**
+ * @brief Sweeps decoded from a physical station since boot (all sensors), and their summed light length [samples]
+ */
+void db_lh2_get_station_stats(uint8_t basestation, uint32_t *decoded, uint32_t *burst);
+
+/**
+ * @brief Build the LFSR position tables of those polynomials (call after db_lh2_set_polynomial_mask, before db_lh2_init)
+ */
+void db_lh2_build_lfsr_tables(void);
 
 /**
  * @brief Copy the receive counters of a sensor (see db_lh2_stats_t)

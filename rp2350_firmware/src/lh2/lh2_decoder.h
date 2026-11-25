@@ -34,13 +34,21 @@ typedef struct {
     uint32_t count[LH2_POLYNOMIAL_COUNT][LH2_SWEEP_COUNT];  ///< corresponding lfsr index of the checkpoints
 } _lfsr_checkpoint_t;
 
+/// What the edges of a capture say about the light pulse
+typedef struct {
+    uint16_t burst;  ///< samples (32 MHz) from the first edge to the first pause longer than any bit
+    uint16_t span;   ///< samples from the first edge to the last one, pauses included
+    uint8_t  bits;   ///< complete bits in the burst
+} lh2_light_t;
+
 //=========================== public ===========================================
 /**
  * @brief
- * @param[in] sample_buffer: SPI samples loaded into a local buffer
+ * @param[in]  sample_buffer: SPI samples loaded into a local buffer
+ * @param[out] info: length of the light pulse
  * @return chipsH: 64-bits of demodulated data
  */
-uint64_t _demodulate_light(uint8_t *sample_buffer);
+uint64_t _demodulate_light(uint8_t *sample_buffer, lh2_light_t *info);
 
 /**
  * @brief the original demodulator (each run of samples thresholded on its length), used when the
@@ -74,6 +82,20 @@ uint8_t _determine_polynomial(uint64_t chipsH1, int8_t *start_val, uint8_t *bit_
  * @brief the original polynomial search: exact match, the seed at offset 8 or 9, trimmed at the end
  */
 uint8_t _determine_polynomial_original(uint64_t chipsH1, int8_t *start_val, uint8_t *bit_errors);
+
+/**
+ * @brief short light pulses: exact match of at least POLY_SHORT_CHECK bits after the seed, inside the light only.
+ *        Noise passes in a few % of captures: the caller must confirm the position.
+ *
+ * @param[in] n_bits: complete bits of light (lh2_light_t)
+ */
+uint8_t _determine_polynomial_short(uint64_t chipsH1, int n_bits, int8_t *start_val);
+
+/**
+ * @brief position of a 17-bit sequence from the tables (same result as _lfsr_index_search, at most
+ *        64 steps). LH2_LFSR_SEARCH_ERROR_INDICATOR if the polynomial has no table.
+ */
+uint32_t _lfsr_index_fast(uint8_t index, uint32_t bits);
 
 /**
  * @brief counts the number of 1s in a 64-bit

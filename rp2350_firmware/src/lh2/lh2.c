@@ -34,6 +34,10 @@
 #define LH2_POLYNOMIAL_ERROR_INDICATOR 0xFF        ///< indicate the polynomial index is invalid
 #define LH2_BUFFER_SIZE                10          ///< Amount of lh2 frames the buffer can contain
 #define LH2_MAX_DATA_VALID_TIME_US     2000000     //< Data older than this is considered outdate and should be erased (in microseconds)
+#define FALLBACK_MIN_SPAN              205         ///< samples (38 bits) below which the fallback demodulator finds nothing
+#ifndef LH2_SHORT_PULSES
+#define LH2_SHORT_PULSES               1           ///< also decode light pulses too short for the normal search (far stations)
+#endif
 #define LH2_SWEEP_PERIOD_THRESHOLD_US  1000        ///< How close a LH2 pulse must arrive relative to lh2_sweep_period_us, to be considered the same type of sweep (first sweep or second second). (in microseconds)
 
 // Ring buffer for the ts4231 raw data capture
@@ -93,6 +97,8 @@ static lh2_vars_t _lh2_vars[TS4231_SENSOR_QTY];  ///< local data of the LH2 driv
 
 static pio_vars_t _pio_vars = { 0 };  ///< stores the status of the one-off configurations of the pio programs
 
+static volatile uint32_t _station_decoded[LH2_BASESTATION_COUNT];  ///< sweeps decoded per physical station
+static volatile uint32_t _station_burst[LH2_BASESTATION_COUNT];    ///< their summed light length [samples]
 static volatile db_lh2_stats_t _lh2_stats[TS4231_SENSOR_QTY];  ///< receive counters, read by core 0 (db_lh2_get_stats)
 static uint16_t _lh2_config_readback[TS4231_SENSOR_QTY];      ///< what each TS4231 answered to its configuration
 
@@ -274,6 +280,15 @@ void db_lh2_get_stats(uint8_t sensor, db_lh2_stats_t *out) {
     out->lfsr_fail = _lh2_stats[sensor].lfsr_fail;
     out->decoded   = _lh2_stats[sensor].decoded;
     out->corrected = _lh2_stats[sensor].corrected;
+    out->short_ok  = _lh2_stats[sensor].short_ok;
+    out->burst_ok  = _lh2_stats[sensor].burst_ok;
+    out->burst_bad = _lh2_stats[sensor].burst_bad;
+    out->busy_us   = _lh2_stats[sensor].busy_us;
+}
+
+void db_lh2_get_station_stats(uint8_t basestation, uint32_t *decoded, uint32_t *burst) {
+    *decoded = basestation < LH2_BASESTATION_COUNT ? _station_decoded[basestation] : 0;
+    *burst   = basestation < LH2_BASESTATION_COUNT ? _station_burst[basestation] : 0;
 }
 
 uint16_t db_lh2_config_readback(uint8_t sensor) {
@@ -290,7 +305,36 @@ void db_lh2_stop(void) {
     // NRF_PPI->TASKS_CHG[PPI_SPI_GROUP].DIS = 1;
 }
 
-void db_lh2_process_location(db_lh2_t *lh2) {
+#if LH2_SHORT_PULSES
+/**
+ * Light pulses shorter than the normal decoding needs (far stations: 28..43 bits) are matched on
+ * fewer bits, which noise also passes in a few % of captures. So one is believed only if the same
+ * station was at about the same position, on this sensor, a moment ago. The last few positions of
+ * each station are kept: its two sweeps are at different positions and share the polynomials.
+ */
+#define SHORT_WINDOW  600       ///< LFSR counts (about 1.8 deg)
+#define SHORT_MAX_AGE 100000    ///< us
+#define SHORT_KEPT    4         ///< positions kept per station
+static uint32_t _near_loc[TS4231_SENSOR_QTY][LH2_BASESTATION_COUNT][SHORT_KEPT];
+static uint32_t _near_us[TS4231_SENSOR_QTY][LH2_BASESTATION_COUNT][SHORT_KEPT];
+static uint8_t  _near_next[TS4231_SENSOR_QTY][LH2_BASESTATION_COUNT];
+
+static bool _near_last(uint8_t sensor, uint8_t station, uint32_t loc, uint32_t now) {
+    bool ok = false;
+    for (int k = 0; k < SHORT_KEPT && !ok; k++) {
+        uint32_t last = _near_loc[sensor][station][k];
+        uint32_t d    = loc > last ? loc - last : last - loc;
+        ok = _near_us[sensor][station][k] != 0 && now - _near_us[sensor][station][k] <= SHORT_MAX_AGE && d <= SHORT_WINDOW;
+    }
+    uint8_t n = _near_next[sensor][station];
+    _near_loc[sensor][station][n] = loc;
+    _near_us[sensor][station][n]  = now;
+    _near_next[sensor][station]   = (uint8_t)((n + 1) % SHORT_KEPT);
+    return ok;
+}
+#endif
+
+static void _process_location(db_lh2_t *lh2) {
     uint8_t sensor = lh2->sensor;  // Make a local copy of the sensor number, for readability's sake
 
     // There is no TS4231 data to process, return early.
@@ -328,7 +372,8 @@ void db_lh2_process_location(db_lh2_t *lh2) {
 
     // perform the demodulation received packets
     // convert the SPI reading to bits via zero-crossing counter demodulation and differential/biphasic manchester decoding.
-    uint64_t temp_bits_sweep = _demodulate_light(temp_spi_bits);
+    lh2_light_t light;
+    uint64_t    temp_bits_sweep = _demodulate_light(temp_spi_bits, &light);
 
     // figure out which polynomial the data belongs  to
     int8_t  temp_bit_offset = 0;  // default offset
@@ -337,15 +382,28 @@ void db_lh2_process_location(db_lh2_t *lh2) {
 #if !defined(LH2_DEMOD_RUNS)
     // The grid demodulator lost it: the original one sometimes reads short pulses better. Its
     // misreads shift the following bits, so it keeps its exact-match search (no tolerated errors).
+    // It needs about 44 bits (8 + 17 + 19): not worth its time (it is slow) on a shorter capture.
+    if (temp_selected_polynomial == LH2_POLYNOMIAL_ERROR_INDICATOR && light.span >= FALLBACK_MIN_SPAN) {
+        uint64_t runs_bits       = _demodulate_light_runs(temp_spi_bits);
+        temp_selected_polynomial = _determine_polynomial_original(runs_bits, &temp_bit_offset, &temp_bit_errors);
+        if (temp_selected_polynomial != LH2_POLYNOMIAL_ERROR_INDICATOR) {
+            temp_bits_sweep = runs_bits;
+        }
+    }
+#endif
+#if LH2_SHORT_PULSES
+    bool short_match = false;
     if (temp_selected_polynomial == LH2_POLYNOMIAL_ERROR_INDICATOR) {
-        temp_bits_sweep          = _demodulate_light_runs(temp_spi_bits);
-        temp_selected_polynomial = _determine_polynomial_original(temp_bits_sweep, &temp_bit_offset, &temp_bit_errors);
+        temp_selected_polynomial = _determine_polynomial_short(temp_bits_sweep, light.bits, &temp_bit_offset);
+        temp_bit_errors          = 0;
+        short_match              = temp_selected_polynomial != LH2_POLYNOMIAL_ERROR_INDICATOR;
     }
 #endif
 
     // If there was an error with the polynomial, leave without updating anything
     if (temp_selected_polynomial == LH2_POLYNOMIAL_ERROR_INDICATOR) {
         _lh2_stats[sensor].no_poly++;
+        _lh2_stats[sensor].burst_bad += light.burst;
         return;
     }
 
@@ -373,9 +431,23 @@ void db_lh2_process_location(db_lh2_t *lh2) {
     }
 
     // Compute the lfsr location.
-    uint32_t temp_lfsr_loc = _lfsr_index_search(&_lh2_vars[sensor].checkpoint,
-                                                temp_selected_polynomial,
-                                                temp_lfsr_bits);
+    uint32_t temp_lfsr_loc = _lfsr_index_fast(temp_selected_polynomial, temp_lfsr_bits);
+    if (temp_lfsr_loc == LH2_LFSR_SEARCH_ERROR_INDICATOR) {  // no table for it: the slow search
+        temp_lfsr_loc = _lfsr_index_search(&_lh2_vars[sensor].checkpoint, temp_selected_polynomial, temp_lfsr_bits);
+    }
+#if LH2_SHORT_PULSES
+    if (temp_lfsr_loc != LH2_LFSR_SEARCH_ERROR_INDICATOR) {
+        bool near = _near_last(sensor, temp_selected_polynomial >> 1, temp_lfsr_loc - temp_bit_offset, time_us_32());
+        if (short_match && !near) {
+            _lh2_stats[sensor].no_poly++;
+            _lh2_stats[sensor].burst_bad += light.burst;
+            return;
+        }
+        if (short_match) {
+            _lh2_stats[sensor].short_ok++;
+        }
+    }
+#endif
 
     // Check that the count didn't fall on an illegal value
     if (temp_lfsr_loc != LH2_LFSR_SEARCH_ERROR_INDICATOR) {
@@ -388,6 +460,9 @@ void db_lh2_process_location(db_lh2_t *lh2) {
         return;
     }
     _lh2_stats[sensor].decoded++;
+    _station_decoded[basestation]++;
+    _station_burst[basestation] += light.burst;
+    _lh2_stats[sensor].burst_ok += light.burst;
     if (temp_bit_errors) {
         _lh2_stats[sensor].corrected++;
     }
@@ -409,6 +484,15 @@ void db_lh2_process_location(db_lh2_t *lh2) {
     lh2->locations[sweep][basestation].selected_polynomial = temp_selected_polynomial;
     // Mark the data point as processed
     lh2->data_ready[sweep][basestation] = DB_LH2_PROCESSED_DATA_AVAILABLE;
+}
+
+void db_lh2_process_location(db_lh2_t *lh2) {
+    if (_lh2_vars[lh2->sensor].data.count == 0) {
+        return;  // nothing to do: not busy
+    }
+    uint32_t start = time_us_32();
+    _process_location(lh2);
+    _lh2_stats[lh2->sensor].busy_us += time_us_32() - start;
 }
 
 //=========================== private ==========================================

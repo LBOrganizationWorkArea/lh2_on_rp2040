@@ -99,6 +99,13 @@ static void _finalize_angles(lh2_angles_t *slot,
     float a0 = slot->raw_sweep[0];
     float a1 = slot->raw_sweep[1];
 
+    /* The same beam twice (see SAME_BEAM_MARGIN_DEG): no angle in it. */
+    if (fabsf(fabsf(a0 - a1) - 120.0f) < SAME_BEAM_MARGIN_DEG) {
+        slot->has_sweep[0] = false;
+        slot->has_sweep[1] = false;
+        return;
+    }
+
     /* Swap guard: if |a0 - a1| > 120° the two sweeps were interchanged.
      * db_lh2's sweep slot is whichever slot was free first, not which laser
      * plane hit, so re-apply each plane's own calibration to the swapped
@@ -142,8 +149,11 @@ static void _finalize_angles(lh2_angles_t *slot,
     float vert_rad  = atan2f(sinf(s1c_rad - s0c_rad),
                              TAN_30 * (cosf(s0c_rad) + cosf(s1c_rad)));
 
-    slot->raw_horiz = horiz_rad;
-    slot->raw_vert  = vert_rad;
+    if (!(fabsf(horiz_rad) < FOV_LIMIT_RAD && fabsf(vert_rad) < FOV_LIMIT_RAD)) {
+        slot->has_sweep[0] = false;
+        slot->has_sweep[1] = false;
+        return;
+    }
 
     /* Alpha-beta update on the capture times: predict, gate a lone outlier, correct. */
     const uint64_t meas_us = slot->sweep_us[0] > slot->sweep_us[1] ? slot->sweep_us[0] : slot->sweep_us[1];
@@ -152,6 +162,21 @@ static void _finalize_angles(lh2_angles_t *slot,
         slot->has_sweep[0] = false;
         slot->has_sweep[1] = false;
         return;
+    }
+    if (restart) {
+        /* Nothing recent to compare with: wait for a second pair that agrees. */
+        const uint64_t age = meas_us >= slot->seen_us ? meas_us - slot->seen_us : 0;
+        const float    tol = ANGLE_GATE_RAD + CONFIRM_RATE * (float)age * 1e-6f;
+        const bool     ok  = slot->seen_us != 0 && age <= CONFIRM_US
+                          && fabsf(horiz_rad - slot->seen_horiz) <= tol && fabsf(vert_rad - slot->seen_vert) <= tol;
+        slot->seen_horiz = horiz_rad;
+        slot->seen_vert  = vert_rad;
+        slot->seen_us    = meas_us;
+        if (!ok) {
+            slot->has_sweep[0] = false;
+            slot->has_sweep[1] = false;
+            return;
+        }
     }
     const float dt = restart ? 0.0f : (float)(meas_us - slot->meas_us) * 1e-6f;
     const float pred_h = slot->ema_horiz + slot->rate_horiz * dt;
@@ -182,6 +207,11 @@ static void _finalize_angles(lh2_angles_t *slot,
         slot->rate_vert  = fmaxf(-AB_MAX_RATE, fminf(AB_MAX_RATE, slot->rate_vert  + AB_BETA * res_v / dt));
     }
 
+    slot->raw_horiz      = horiz_rad;
+    slot->raw_vert       = vert_rad;
+    slot->seen_horiz     = horiz_rad;
+    slot->seen_vert      = vert_rad;
+    slot->seen_us        = meas_us;
     slot->valid          = true;
     slot->meas_us        = meas_us;
     slot->last_update_us = now_us;
@@ -328,6 +358,13 @@ uint32_t angle_decoder_pairs(int bs)
 uint32_t angle_decoder_unpaired(int bs)
 {
     return (bs >= 0 && bs < NUM_BS) ? s_unpaired[bs] : 0u;
+}
+
+int angle_decoder_physical(int bs)
+{
+    for (int p = 0; p < LH2_BASESTATION_COUNT; p++)
+        if (_PHYSICAL_TO_INDEX[p] == bs) return p;
+    return -1;
 }
 
 uint32_t angle_decoder_poly_mask(void)

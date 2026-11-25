@@ -47,6 +47,20 @@
 /** The two sweeps of a pair must be at most this far apart: the same or the next half of a rotor
  * turn (periods 18.5-20 ms). An older one (its beam was lost for a while) is dropped, not paired. */
 #define PAIR_MAX_GAP_US 20000ULL
+/**
+ * Same beam in both slots: |a0 - a1| is 120 deg (the offset between the planes), never a real pair
+ * (<= 111 deg up to the 55 deg edge of the field of view) nor a swapped one (>= 129 deg). Seen when
+ * a station is received now and then (log 2026-11-25: angles off by up to 90 deg, always the same).
+ */
+#define SAME_BEAM_MARGIN_DEG 9.0f
+#define FOV_LIMIT_RAD        1.2f    ///< no real angle is farther than this (69 deg)
+/**
+ * After a gap (EMA_RESET_US) a pair is believed only if it agrees with the last pair seen, not
+ * older than CONFIRM_US, within ANGLE_GATE_RAD plus CONFIRM_RATE per second: a lone wrong pair
+ * (wrong sweep, reflection) of a barely received station has no partner.
+ */
+#define CONFIRM_US   600000ULL
+#define CONFIRM_RATE 0.26f           ///< [rad/s] (15 deg/s: 1 m/s at 4 m)
 #define FRESHNESS_US 500000ULL   ///< Maximum age before an angle is considered stale [µs]
 
 // ---------------------------------------------------------------------------
@@ -86,6 +100,9 @@ typedef struct {
     float    rate_horiz;         ///< its angular rate [rad/s]
     float    rate_vert;          ///< [rad/s]
     uint64_t sweep_us[2];        ///< capture time of each pending sweep [us since boot]
+    float    seen_horiz;         ///< last plausible pair, taken or not: a restart must agree with it
+    float    seen_vert;
+    uint64_t seen_us;            ///< capture time of that pair (0: none)
     uint64_t meas_us;            ///< capture time of the last pair taken into the filter
     float    raw_horiz;          ///< Instantaneous horizontal angle [radians]
     float    raw_vert;           ///< Instantaneous vertical angle [radians]
@@ -170,5 +187,8 @@ uint32_t angle_decoder_unpaired(int bs);
  *         db_lh2_set_polynomial_mask().
  */
 uint32_t angle_decoder_poly_mask(void);
+
+/** Physical station (polynomial / 2) of a station index, or -1. */
+int angle_decoder_physical(int bs);
 
 #endif /* ANGLE_DECODER_H */
