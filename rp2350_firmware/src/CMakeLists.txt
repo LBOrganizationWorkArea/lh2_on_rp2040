@@ -56,6 +56,9 @@ target_link_libraries(crossing_beams
     pico_multicore
 )
 
+# From RAM: core 1 decodes the sweeps of 4 stations, too slow from flash (the XIP cache is shared with core 0)
+pico_set_binary_type(crossing_beams copy_to_ram)
+
 pico_add_extra_outputs(crossing_beams)
 pico_enable_stdio_usb(crossing_beams  1)
 pico_enable_stdio_uart(crossing_beams 0)

@@ -191,6 +191,8 @@ static volatile bool g_home_set = false;
 /* World +X heading (BS_WORLD_HEADING_DEG), applied to ODOMETRY: set in main(). */
 static float s_heading_cos = 1.0f, s_heading_sin = 0.0f;
 
+static inline uint16_t _sat16(uint32_t v) { return v > 0xFFFFu ? 0xFFFFu : (uint16_t)v; }
+
 /* ── Drone yaw from the four sensors (ArduPilot EK3_SRC1_YAW = 6, ExtNav: no compass) ──
  * Sensor layout of the board seen from above, component side up, X toward S1, Y toward
  * the S0-S1 edge [m] (utils/calibration/wand_sensors.json, whose Y points the other way). */
@@ -214,6 +216,7 @@ static const float BOARD_XY[NUM_SENSORS][2] = {
 #define JUMP_GATE_M        0.30f
 #define JUMP_PERSIST_US    200000ULL
 #define YAW_MIN_SENSORS 3        ///< a yaw needs at least this many triangulated sensors
+#define CENTRE_YAW_MAX_AGE_US 2000000ULL ///< yaw used to place the board centre from fewer than 4 sensors
 #define YAW_STALE_US    500000ULL ///< older yaw: sent with YAW_VAR_UNKNOWN
 #define YAW_VAR_UNKNOWN 2.0f     ///< [rad^2]: ArduPilot clamps the error to its maximum
 /* Yaw variance with 4 sensors [rad^2]: ~20 deg. In flight one snapshot is off by 6..15 deg
@@ -434,6 +437,7 @@ static void core1_entry(void)
 {
     /* Only our stations' polynomials are searched (8 of 32): less work per capture. */
     db_lh2_set_polynomial_mask(angle_decoder_poly_mask());
+    db_lh2_build_lfsr_tables();
     /* All four inits run here so every PIO IRQ is armed on core 1. */
     db_lh2_init(&g_lh2[0], 0, LH2_0_DATA_PIN, LH2_0_ENV_PIN);
     db_lh2_init(&g_lh2[1], 1, LH2_1_DATA_PIN, LH2_1_ENV_PIN);
@@ -576,10 +580,12 @@ int main(void)
              * (all sensors). ~50 per sensor per station is a full rate; a station far below
              * the others is hard to decode (blocked, too far, or core 1 overloaded). */
             static uint32_t last_pairs[NUM_BS], last_unpaired[NUM_BS];
+            uint32_t pairs_s[NUM_BS];
             printf("STAT,pairs/s");
             for (int b = 0; b < NUM_BS; b++) {
                 uint32_t pairs = angle_decoder_pairs(b);
-                printf(",%s=%lu", BS_NAME[b], (unsigned long)(pairs - last_pairs[b]));
+                pairs_s[b] = pairs - last_pairs[b];
+                printf(",%s=%lu", BS_NAME[b], (unsigned long)pairs_s[b]);
                 last_pairs[b] = pairs;
             }
             printf(",unpaired");
@@ -594,6 +600,10 @@ int main(void)
              * of which with 1-2 corrected bits, no polynomial, LFSR search failed, lost (core 1
              * too slow), and the TS4231 configuration read back at boot. */
             static db_lh2_stats_t last_rx[NUM_SENSORS];
+            /* The same over MAVLink (TUNNEL "LR"), to read it without the USB cable:
+             * utils/user_interface/rx_stats_udp.py */
+            uint32_t busy_us = 0;
+            uint16_t words[NUM_SENSORS][RX_REPORT_WORDS], pairs16[NUM_BS];
             printf("RX,cap/dec/fix/nopoly/lfsr/lost");
             for (int s = 0; s < NUM_SENSORS; s++) {
                 db_lh2_stats_t rx;
@@ -605,9 +615,33 @@ int main(void)
                        (unsigned long)(rx.no_poly - last_rx[s].no_poly),
                        (unsigned long)(rx.lfsr_fail - last_rx[s].lfsr_fail),
                        (unsigned long)(rx.overflows - last_rx[s].overflows));
+                const uint32_t ok = rx.decoded - last_rx[s].decoded, bad = rx.no_poly - last_rx[s].no_poly;
+                words[s][0] = _sat16(rx.captures - last_rx[s].captures);
+                words[s][1] = _sat16(ok);
+                words[s][2] = _sat16(bad);
+                words[s][3] = _sat16(rx.short_ok - last_rx[s].short_ok);
+                words[s][4] = _sat16(rx.overflows - last_rx[s].overflows);
+                words[s][5] = db_lh2_config_readback((uint8_t)s);
+                words[s][6] = ok  ? _sat16((rx.burst_ok - last_rx[s].burst_ok) * 10u / 32u / ok) : 0u;
+                words[s][7] = bad ? _sat16((rx.burst_bad - last_rx[s].burst_bad) * 10u / 32u / bad) : 0u;
+                busy_us += rx.busy_us - last_rx[s].busy_us;
                 last_rx[s] = rx;
             }
-            printf(",cfg");
+            for (int b = 0; b < NUM_BS; b++) pairs16[b] = _sat16(pairs_s[b]);
+            static uint32_t last_st[NUM_BS][2];
+            uint16_t stations[NUM_BS][2];
+            for (int b = 0; b < NUM_BS; b++) {
+                uint32_t n = 0, light = 0;
+                const int physical = angle_decoder_physical(b);
+                if (physical >= 0) db_lh2_get_station_stats((uint8_t)physical, &n, &light);
+                const uint32_t dn = n - last_st[b][0];
+                stations[b][0] = _sat16(dn);
+                stations[b][1] = dn ? _sat16((light - last_st[b][1]) * 10u / 32u / dn) : 0u;
+                last_st[b][0] = n;
+                last_st[b][1] = light;
+            }
+            mavlink_send_lh2_rx((uint8_t)(busy_us >= 2550000u ? 255u : busy_us / 10000u), pairs16, words, stations);
+            printf(",c1=%lu%%,cfg", (unsigned long)(busy_us / 10000u));
             for (int s = 0; s < NUM_SENSORS; s++) {
                 uint16_t cfg = db_lh2_config_readback((uint8_t)s);
                 if (cfg == 0x392B) printf(",S%d=ok", s);
@@ -693,6 +727,19 @@ int main(void)
                 for (int s = 0; s < NUM_SENSORS; s++) {
                     if (!ok[s]) continue;
                     sx += xyz[s][0]; sy += xyz[s][1]; sz += xyz[s][2];
+                }
+                /* Not all four sensors: their mean is not the board centre (it jumped by up to 4 cm
+                 * as sensors came and went). Move it there with the last yaw. */
+                if (na > 0 && na < NUM_SENSORS && last_yaw_us != 0 && now_us - last_yaw_us < CENTRE_YAW_MAX_AGE_US) {
+                    float bx = 0.0f, by = 0.0f;
+                    for (int s = 0; s < NUM_SENSORS; s++) {
+                        bx += BOARD_XY[s][0] / NUM_SENSORS;
+                        by += BOARD_XY[s][1] / NUM_SENSORS;
+                        if (ok[s]) { bx -= BOARD_XY[s][0] / na; by -= BOARD_XY[s][1] / na; }
+                    }
+                    const float a = last_yaw - BOARD_NOSE_DEG * (float)M_PI / 180.0f;
+                    sx += na * (cosf(a) * bx - sinf(a) * by);
+                    sy += na * (sinf(a) * bx + cosf(a) * by);
                 }
                 bool accept = na > 0;
                 if (accept && (last_cx != 0.0f || last_cy != 0.0f || last_cz != 0.0f)) {

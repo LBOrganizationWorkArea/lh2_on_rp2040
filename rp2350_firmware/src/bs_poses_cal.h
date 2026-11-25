@@ -8,37 +8,37 @@
 
 #include "solve3d/solve3d.h"   /* lh2_bs_pose_t, NUM_BS */
 
-#define BS_POSE_SOURCE "yaml:Documents/LH2/calib_runs/run_20261021_115439/geometry.yaml"
+#define BS_POSE_SOURCE "yaml:../../../../../Documents/LH2/calib_runs/run_20261125_163132/geometry.yaml"
 
 /* Compass heading of the world +X axis [deg, clockwise from magnetic north]: main.c rotates
  * ODOMETRY by it, because ArduPilot with compass yaw reads external positions as north-aligned. */
-#define BS_WORLD_HEADING_DEG 332.0f
+#define BS_WORLD_HEADING_DEG 0.0f
 
 /* Calibrated stations: 0 (BS4), 1 (BS10), 2 (BS0), 3 (BS1). Indices not listed stay all-zero: the solver ignores them (bs_pose_valid). */
 static const lh2_bs_pose_t BS_POSES[NUM_BS] = {
     [0] = {  /* index 0: poly 8/9,  BS4 */
-        .origin = {-1.332072f, 1.830203f, 2.206555f},
-        .R = { {0.021267f, 0.999645f, 0.016053f},
-               {-0.381286f, 0.022953f, -0.924172f},
-               {-0.924212f, 0.013534f, 0.381639f} },
+        .origin = {0.104294f, -0.039355f, 4.347157f},
+        .R = { {-0.109609f, -0.989577f, 0.093396f},
+               {-0.010066f, 0.095062f, 0.995420f},
+               {-0.993924f, 0.108167f, -0.020381f} },
     },
     [1] = {  /* index 1: poly 20/21, BS10 */
-        .origin = {0.894738f, 1.848040f, 2.221014f},
-        .R = { {0.115500f, 0.992568f, -0.038333f},
-               {-0.452654f, 0.018243f, -0.891499f},
-               {-0.884174f, 0.120320f, 0.451397f} },
+        .origin = {1.934501f, -0.106515f, 4.320885f},
+        .R = { {-0.042318f, -0.998355f, 0.038688f},
+               {0.022807f, 0.037747f, 0.999027f},
+               {-0.998844f, 0.043159f, 0.021172f} },
     },
     [2] = {  /* index 2: poly 0/1,  BS0 */
-        .origin = {0.909304f, -1.407571f, 2.377594f},
-        .R = { {-0.062707f, -0.995974f, -0.064067f},
-               {0.344056f, -0.081831f, 0.935376f},
-               {-0.936853f, 0.036612f, 0.347802f} },
+        .origin = {-4.100043f, 0.190434f, 4.307965f},
+        .R = { {-0.121238f, -0.992493f, -0.016073f},
+               {0.021384f, -0.018800f, 0.999595f},
+               {-0.992393f, 0.120845f, 0.023503f} },
     },
     [3] = {  /* index 3: poly 2/3,  BS1 */
-        .origin = {-1.308332f, -1.409924f, 2.373089f},
-        .R = { {0.019878f, -0.999485f, 0.025192f},
-               {0.304463f, 0.030052f, 0.952050f},
-               {-0.952317f, -0.011255f, 0.304904f} },
+        .origin = {-2.158577f, 0.035062f, 4.344792f},
+        .R = { {-0.033319f, -0.997133f, 0.067943f},
+               {0.031851f, 0.066887f, 0.997252f},
+               {-0.998937f, 0.035391f, 0.029531f} },
     },
 };
 

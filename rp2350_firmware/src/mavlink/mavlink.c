@@ -630,6 +630,26 @@ void mavlink_send_lh2_ootx(int bs, const ootx_station_t *station)
     _send_lh2_tunnel(d, (uint8_t)(13 + len));
 }
 
+/* Receive counters, payload "LR" v2: 'L' 'R' 2, busy % of core 1 u8, pairs/s per station u16 x NUM_BS,
+ * then the caller's RX_REPORT_WORDS u16 per sensor, then per station decoded sweeps/s and mean light
+ * [0.1 us] u16 (little-endian, saturated by the caller). */
+void mavlink_send_lh2_rx(uint8_t busy, const uint16_t pairs[NUM_BS],
+                         const uint16_t words[NUM_SENSORS][RX_REPORT_WORDS], const uint16_t stations[NUM_BS][2])
+{
+    uint8_t d[4 + 2 * NUM_BS + 2 * NUM_SENSORS * RX_REPORT_WORDS + 4 * NUM_BS];
+    int n = 0;
+    d[n++] = 'L';
+    d[n++] = 'R';
+    d[n++] = 2u;
+    d[n++] = busy;
+    for (int b = 0; b < NUM_BS; b++, n += 2) write_u16_le(&d[n], pairs[b]);
+    for (int s = 0; s < NUM_SENSORS; s++)
+        for (int w = 0; w < RX_REPORT_WORDS; w++, n += 2) write_u16_le(&d[n], words[s][w]);
+    for (int b = 0; b < NUM_BS; b++)
+        for (int w = 0; w < 2; w++, n += 2) write_u16_le(&d[n], stations[b][w]);
+    _send_lh2_tunnel(d, (uint8_t)n);
+}
+
 void mavlink_rx_update(void)
 {
     while (s_rx_tail != s_rx_head) {

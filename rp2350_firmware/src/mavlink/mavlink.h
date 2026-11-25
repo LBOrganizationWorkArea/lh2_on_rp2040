@@ -29,6 +29,13 @@ void mavlink_send_lh2_angles(uint64_t usec,
  * frame) in MAVLink TUNNEL, payload "LO" v2 (see mavlink.c). */
 void mavlink_send_lh2_ootx(int bs, const ootx_station_t *station);
 
+/* Receive counters of the last second (TUNNEL "LR"), per sensor: captures, decoded, not decoded,
+ * decoded from short light pulses, lost, TS4231 configuration word, mean light length of the decoded / not decoded
+ * captures [0.1 us] */
+#define RX_REPORT_WORDS 8
+void mavlink_send_lh2_rx(uint8_t busy, const uint16_t pairs[NUM_BS],
+                         const uint16_t words[NUM_SENSORS][RX_REPORT_WORDS], const uint16_t stations[NUM_BS][2]);
+
 /* RX — call every main-loop iteration to parse what the UART interrupt has buffered */
 void mavlink_rx_update(void);
 /* Bytes lost because the RX buffer was full (should stay 0) */

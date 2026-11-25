@@ -38,6 +38,15 @@ typedef uint32_t lfsr_17bits_t;
 
 static uint32_t _poly_mask = 0xFFFFFFFF;  ///< polynomials searched by _determine_polynomial (bit n = polynomial n)
 
+/// Parity of x (1 if an odd number of bits is set). The Cortex-M33 has no popcount instruction:
+/// __builtin_popcount() is a library call, and the searches below only need its lowest bit.
+static inline uint32_t _parity32(uint32_t x) {
+    x ^= x >> 16;
+    x ^= x >> 8;
+    x ^= x >> 4;
+    return (0x6996u >> (x & 0xFu)) & 1u;
+}
+
 //=========================== prototypes =======================================
 
 /**
@@ -45,7 +54,7 @@ static uint32_t _poly_mask = 0xFFFFFFFF;  ///< polynomials searched by _determin
  * @param[in] sample_buffer: SPI samples loaded into a local buffer
  * @return chipsH: 64-bits of demodulated data
  */
-uint64_t _demodulate_light(uint8_t *sample_buffer);
+uint64_t _demodulate_light(uint8_t *sample_buffer, lh2_light_t *info);
 uint64_t _demodulate_light_runs(uint8_t *sample_buffer);
 #define TS4231_SAMPLES 512  ///< samples in one capture (64 bytes, MSB first)
 
@@ -70,6 +79,7 @@ uint64_t _poly_check(uint32_t poly, uint32_t bits, uint8_t numbits);
  */
 uint8_t _determine_polynomial(uint64_t chipsH1, int8_t *start_val, uint8_t *bit_errors);
 uint8_t _determine_polynomial_original(uint64_t chipsH1, int8_t *start_val, uint8_t *bit_errors);
+uint8_t _determine_polynomial_short(uint64_t chipsH1, int n_bits, int8_t *start_val);
 
 /**
  * @brief counts the number of 1s in a 64-bit
@@ -123,7 +133,7 @@ static int32_t _bit_error_threshold(int32_t bits_checked) {
 }
 
 #define POLY_FIRST_OFFSET 8   ///< first bits after the envelope edge are skipped (unreliable)
-#define POLY_MAX_ERRORS   4   ///< most errors _bit_error_threshold() ever allows
+#define POLY_QUICK_CHECK  4   ///< bits right after the seed that must be exact before a full check is worth it
 #define POLY_MIN_CHECK    19  ///< fewest bits that must confirm a seed (exactly, below 24: as the original)
 
 /**
@@ -135,7 +145,7 @@ static int32_t _bit_error_threshold(int32_t bits_checked) {
  * error that the polynomial check tolerates, where thresholding each run on its own length shifts
  * every following bit (a slip) once one run is misread.
  */
-static uint64_t _demodulate_light_grid(const uint8_t *samples) {
+static uint64_t _demodulate_light_grid(const uint8_t *samples, lh2_light_t *info) {
     // cos / sin of the 16 phases an edge can have: 6 * (n - 0.5) mod 16, in 1/16 of a half bit
     static const float cos16[16] = { 1.0f, 0.92388f, 0.70711f, 0.38268f, 0.0f, -0.38268f, -0.70711f, -0.92388f,
                                      -1.0f, -0.92388f, -0.70711f, -0.38268f, 0.0f, 0.38268f, 0.70711f, 0.92388f };
@@ -144,16 +154,29 @@ static uint64_t _demodulate_light_grid(const uint8_t *samples) {
     int16_t edge_x[GRID_MAX_EDGES];  // 6 * edge time [samples]: the edge is between samples n-1 and n
     uint8_t edge_up[GRID_MAX_EDGES];
     int     n_edges = 0;
-    int     level   = (samples[0] >> 7) & 0x01;
-    for (int n = 1; n < TS4231_SAMPLES && n_edges < GRID_MAX_EDGES; n++) {
-        int v = (samples[n >> 3] >> (7 - (n & 7))) & 0x01;
-        if (v != level) {
-            edge_x[n_edges]  = (int16_t)(6 * n - 3);
-            edge_up[n_edges] = (uint8_t)v;
+    // edges 32 samples at a time (MSB first): bit set where a sample differs from the one before
+    uint32_t prev = (samples[0] >> 7) & 0x01;
+    for (int w = 0; w < TS4231_SAMPLES / 32; w++) {
+        uint32_t v    = ((uint32_t)samples[4 * w] << 24) | ((uint32_t)samples[4 * w + 1] << 16)
+                      | ((uint32_t)samples[4 * w + 2] << 8) | samples[4 * w + 3];
+        uint32_t diff = v ^ ((v >> 1) | (prev << 31));
+        prev          = v & 0x01;
+        while (diff && n_edges < GRID_MAX_EDGES) {
+            int b  = __builtin_clz(diff);
+            diff  &= ~(0x80000000u >> b);
+            edge_x[n_edges]  = (int16_t)(6 * (32 * w + b) - 3);
+            edge_up[n_edges] = (uint8_t)((v >> (31 - b)) & 0x01);
             n_edges++;
-            level = v;
         }
     }
+    // the light ends where the line stays still for longer than any bit (5.3 samples)
+    int last = 0;
+    while (last + 1 < n_edges && edge_x[last + 1] - edge_x[last] <= 6 * 12) {
+        last++;
+    }
+    info->burst = n_edges ? (uint16_t)((edge_x[last] - edge_x[0]) / 6) : 0;
+    info->span  = n_edges ? (uint16_t)((edge_x[n_edges - 1] - edge_x[0]) / 6) : 0;
+    info->bits  = 0;
     if (n_edges < 8) {
         return 0;  // no data
     }
@@ -193,6 +216,11 @@ static uint64_t _demodulate_light_grid(const uint8_t *samples) {
     int boundary = count[1] > count[0] ? 1 : 0;
     int b0       = first_slot + ((first_slot & 1) != boundary);  // first boundary from the first edge
 
+    // complete bits of the light
+    int last_slot = (int)floorf(((float)edge_x[last] - phase[edge_up[last]]) / 16.0f + 0.5f);
+    int n_bits    = (last_slot - b0) / 2;
+    info->bits    = (uint8_t)(n_bits < 0 ? 0 : n_bits > 64 ? 64 : n_bits);
+
     uint64_t bits = 0;
     for (int k = 0; k < 64; k++) {
         int mid = b0 + 2 * k + 1;
@@ -201,11 +229,12 @@ static uint64_t _demodulate_light_grid(const uint8_t *samples) {
     return bits;
 }
 
-uint64_t _demodulate_light(uint8_t *sample_buffer) {
+uint64_t _demodulate_light(uint8_t *sample_buffer, lh2_light_t *info) {
 #if defined(LH2_DEMOD_RUNS)
+    (void)_demodulate_light_grid(sample_buffer, info);
     return _demodulate_light_runs(sample_buffer);
 #else
-    return _demodulate_light_grid(sample_buffer);
+    return _demodulate_light_grid(sample_buffer, info);
 #endif
 }
 
@@ -493,6 +522,26 @@ uint64_t _poly_check(uint32_t poly, uint32_t bits, uint8_t numbits) {
     return bits_out;
 }
 
+#ifndef POLY_SHORT_OFFSET
+#define POLY_SHORT_OFFSET 1   ///< short pulses: first bits skipped
+#endif
+#ifndef POLY_SHORT_CHECK
+#define POLY_SHORT_CHECK  10  ///< short pulses: fewest exact bits after the seed (28 bits = 4.7 us of light)
+#endif
+
+/**
+ * Where a word breaks the recurrence of a polynomial: bit n (from the MSB) of the result is 0 if bit
+ * n is the one the 17 bits before it predict. A run of zeros is a stretch of the LFSR sequence, so
+ * every seed offset is checked at once.
+ */
+static uint64_t _recurrence_residual(uint64_t chips, uint32_t poly) {
+    uint64_t res = chips;
+    for (uint32_t taps = poly & 0x1FFFF; taps; taps &= taps - 1) {
+        res ^= chips >> (__builtin_ctz(taps) + 1);
+    }
+    return res;
+}
+
 /**
  * Polynomial search tolerant to isolated bit errors. For each offset of the 17-bit seed (from
  * POLY_FIRST_OFFSET on: an error in the seed just moves it further), each polynomial of our
@@ -507,6 +556,12 @@ uint8_t _determine_polynomial(uint64_t chipsH1, int8_t *start_val, uint8_t *bit_
     if (chipsH1 == 0x00) {
         return LH2_POLYNOMIAL_ERROR_INDICATOR;
     }
+    uint64_t residual[LH2_POLYNOMIAL_COUNT];
+    for (uint8_t i = 0; i < LH2_POLYNOMIAL_COUNT; i++) {
+        if ((_poly_mask >> i) & 1) {
+            residual[i] = _recurrence_residual(chipsH1, _polynomials[i]);
+        }
+    }
     for (int start = POLY_FIRST_OFFSET; start <= 64 - 17 - POLY_MIN_CHECK; start++) {
         uint32_t seed = (uint32_t)(chipsH1 >> (64 - 17 - start)) & 0x1FFFF;
         if (seed == 0) {
@@ -515,21 +570,25 @@ uint8_t _determine_polynomial(uint64_t chipsH1, int8_t *start_val, uint8_t *bit_
         int      avail  = 64 - 17 - start;              // bits after the seed
         uint64_t actual = chipsH1 << (start + 17);       // those bits, MSB first
         int      best_len = 0, best_err = 0;
+        int      max_err  = _bit_error_threshold(avail);  // no prefix of `avail` bits may have more
         uint8_t  best_poly = LH2_POLYNOMIAL_ERROR_INDICATOR;
         for (uint8_t i = 0; i < LH2_POLYNOMIAL_COUNT; i++) {
             if (!((_poly_mask >> i) & 1)) {
                 continue;  // not one of our stations
             }
-            // run the LFSR forward, marking where it disagrees; past POLY_MAX_ERRORS no longer
-            // prefix can match (noise gets there in ~10 bits)
+            if ((residual[i] << (start + 17)) >> (64 - POLY_QUICK_CHECK)) {
+                continue;  // wrong in the first bits after the seed: noise (a later seed is tried)
+            }
+            // run the LFSR forward, marking where it disagrees; past max_err no longer
+            // prefix can match (noise gets there in a few bits)
             uint32_t state   = seed;
             uint64_t errors  = 0;
             int      checked = 0, err_count = 0;
             for (; checked < avail; checked++) {
-                uint32_t b = __builtin_popcount(state & _polynomials[i]) & 0x01;
+                uint32_t b = _parity32(state & _polynomials[i]);
                 state      = ((state << 1) | b) & 0x0001FFFF;
                 if (b != ((actual >> (63 - checked)) & 0x01)) {
-                    if (++err_count > POLY_MAX_ERRORS) {
+                    if (++err_count > max_err) {
                         break;
                     }
                     errors |= 1ULL << (63 - checked);
@@ -555,6 +614,33 @@ uint8_t _determine_polynomial(uint64_t chipsH1, int8_t *start_val, uint8_t *bit_
 #endif
 }
 
+uint8_t _determine_polynomial_short(uint64_t chipsH1, int n_bits, int8_t *start_val) {
+    uint8_t best_poly = LH2_POLYNOMIAL_ERROR_INDICATOR;
+    int     best_len  = POLY_SHORT_CHECK - 1;
+    for (uint8_t i = 0; i < LH2_POLYNOMIAL_COUNT; i++) {
+        if (!((_poly_mask >> i) & 1)) {
+            continue;  // not one of our stations
+        }
+        uint64_t residual = _recurrence_residual(chipsH1, _polynomials[i]);
+        for (int start = POLY_SHORT_OFFSET; start + 17 + POLY_SHORT_CHECK <= n_bits; start++) {
+            if (((chipsH1 >> (64 - 17 - start)) & 0x1FFFF) == 0) {
+                continue;  // not a valid LFSR state
+            }
+            uint64_t rest = residual << (start + 17);
+            int      len  = rest ? __builtin_clzll(rest) : 64;
+            if (len > n_bits - start - 17) {
+                len = n_bits - start - 17;  // only the bits of the light
+            }
+            if (len > best_len) {
+                best_len   = len;
+                best_poly  = i;
+                *start_val = (int8_t)start;
+            }
+        }
+    }
+    return best_poly;
+}
+
 uint8_t _determine_polynomial_original(uint64_t chipsH1, int8_t *start_val, uint8_t *bit_errors) {
     // check which polynomial the bit sequence is part of
     // TODO: make function a void and modify memory directly
@@ -569,13 +655,7 @@ uint8_t _determine_polynomial_original(uint64_t chipsH1, int8_t *start_val, uint
 
     int32_t  bits_N_for_comp                      = 47 - *start_val;
     uint32_t bit_buffer1                          = (uint32_t)(((0xFFFF800000000000) & chipsH1) >> 47);
-    uint64_t bits_from_poly[LH2_POLYNOMIAL_COUNT] = { 0 };
-    uint8_t  weights[LH2_POLYNOMIAL_COUNT]        = { 0xFF };
     uint8_t  selected_poly                        = LH2_POLYNOMIAL_ERROR_INDICATOR;  // initialize to error condition
-    uint8_t  min_weight_idx                       = LH2_POLYNOMIAL_ERROR_INDICATOR;
-    uint64_t min_weight                           = LH2_POLYNOMIAL_ERROR_INDICATOR;
-    uint64_t bits_to_compare                      = 0;
-    int32_t  threshold                            = 0;
 
     // try polynomial vs. first buffer bits
     // this search takes 17-bit sequences and runs them forwards through the polynomial LFSRs.
@@ -589,28 +669,31 @@ uint8_t _determine_polynomial_original(uint64_t chipsH1, int8_t *start_val, uint
 
         // TODO: do this math stuff in multiple operations to: (a) make it readable (b) ensure order-of-execution
         bit_buffer1     = (uint32_t)(((0xFFFF800000000000 >> (*start_val)) & chipsH1) >> (64 - 17 - (*start_val)));
-        bits_to_compare = (chipsH1 & (0xFFFFFFFFFFFFFFFF << (64 - 17 - (*start_val) - bits_N_for_comp)));
-        // reset the minimum polynomial match found
-        min_weight_idx = LH2_POLYNOMIAL_ERROR_INDICATOR;
-        min_weight     = LH2_POLYNOMIAL_ERROR_INDICATOR;
-        // Check against all the known polynomials
-        for (uint8_t i = 0; i < LH2_POLYNOMIAL_COUNT; i++) {
+        // The first polynomial that predicts every compared bit exactly (no errors tolerated). As in
+        // the original, whose __builtin_popcount() only saw the low 32 bits of the difference, the
+        // predicted bits above bit 31 are not compared. A wrong polynomial stops at its first mismatch.
+        for (uint8_t i = 0; i < LH2_POLYNOMIAL_COUNT && selected_poly == LH2_POLYNOMIAL_ERROR_INDICATOR; i++) {
             if (!((_poly_mask >> i) & 1)) {
                 continue;  // not one of our stations
             }
-            bits_from_poly[i] = (((_poly_check(_polynomials[i], bit_buffer1, bits_N_for_comp)) << (64 - 17 - (*start_val) - bits_N_for_comp)) | (chipsH1 & (0xFFFFFFFFFFFFFFFF << (64 - (*start_val)))));
-            weights[i]        = __builtin_popcount(bits_from_poly[i] ^ bits_to_compare);
-            // Keep track of the minimum weight value and which polinimial generated it.
-            if (weights[i] < min_weight) {
-                min_weight_idx = i;
-                min_weight     = weights[i];
+            uint32_t state = bit_buffer1;
+            bool     match = true;
+            for (int pos = 64 - 17 - (*start_val) - 1, left = bits_N_for_comp; left > 0; pos--, left--) {
+                uint32_t b = _parity32(state & _polynomials[i] & 0x0001FFFF);
+                state      = ((state << 1) | b) & 0x0001FFFF;
+                if (pos < 32 && b != ((chipsH1 >> pos) & 0x01)) {
+                    match = false;
+                    break;
+                }
+            }
+            if (match) {
+                selected_poly = i;
             }
         }
 
-        // If you found a sufficiently good value, then return which polinomial generated it
-        if (min_weight <= (uint64_t)threshold) {
-            selected_poly = min_weight_idx;
-            *bit_errors   = (uint8_t)min_weight;
+        // If you found a match, then return which polinomial generated it
+        if (selected_poly != LH2_POLYNOMIAL_ERROR_INDICATOR) {
+            *bit_errors = 0;
             break;
             // match failed, try again removing bits from the end
         } else if (*start_val > 8) {
@@ -623,7 +706,6 @@ uint8_t _determine_polynomial_original(uint64_t chipsH1, int8_t *start_val, uint
 
         // too few bits to reliably compare, give up
         if (bits_N_for_comp < 19) {
-            selected_poly = LH2_POLYNOMIAL_ERROR_INDICATOR;  // mark the poly as "wrong"
             break;
         }
     }
@@ -721,6 +803,69 @@ uint64_t _hamming_weight(uint64_t bits_in) {  // TODO: bad name for function? or
     return weight;
 }
 
+#define LFSR_LENGTH    131071  ///< 2^17 - 1
+#define LFSR_STEP_BITS 6       ///< one state every 64 is in the table
+#define LFSR_HASH_BITS 12      ///< 4096 slots for 2048 states
+#define LFSR_MAX_POLYS 8       ///< polynomials with a table (4 stations)
+
+static uint32_t _lfsr_table[LFSR_MAX_POLYS][1 << LFSR_HASH_BITS];  ///< position / 64 << 17 | state, 0 = empty
+static uint8_t  _lfsr_table_poly[LFSR_MAX_POLYS];                  ///< polynomial of each table
+static uint8_t  _lfsr_tables = 0;
+
+static inline uint32_t _lfsr_hash(uint32_t state) {
+    return (state * 2654435761u) >> (32 - LFSR_HASH_BITS);
+}
+
+void db_lh2_build_lfsr_tables(void) {
+    _lfsr_tables = 0;
+    memset(_lfsr_table, 0, sizeof(_lfsr_table));
+    for (uint8_t p = 0; p < LH2_POLYNOMIAL_COUNT && _lfsr_tables < LFSR_MAX_POLYS; p++) {
+        if (!((_poly_mask >> p) & 1)) {
+            continue;
+        }
+        uint32_t *table = _lfsr_table[_lfsr_tables];
+        uint32_t  state = 0, pos = 0;
+        for (int i = 0; i < NUM_LSFR_COUNT_CHECKPOINTS && !state; i++) {  // any known position
+            state = _lfsr_hash_table[p][i];
+            pos   = _lfsr_index_table[p][i];
+        }
+        for (uint32_t n = 0; n < LFSR_LENGTH; n++) {
+            if ((pos & ((1u << LFSR_STEP_BITS) - 1)) == 0) {
+                uint32_t h = _lfsr_hash(state);
+                while (table[h]) {
+                    h = (h + 1) & ((1u << LFSR_HASH_BITS) - 1);
+                }
+                table[h] = ((pos >> LFSR_STEP_BITS) << 17) | state;
+            }
+            state = ((state << 1) | _parity32(state & _polynomials[p])) & 0x1FFFF;
+            pos   = pos + 1 == LFSR_LENGTH ? 0 : pos + 1;
+        }
+        _lfsr_table_poly[_lfsr_tables++] = p;
+    }
+}
+
+uint32_t _lfsr_index_fast(uint8_t index, uint32_t bits) {
+    for (int t = 0; t < _lfsr_tables; t++) {
+        if (_lfsr_table_poly[t] != index) {
+            continue;
+        }
+        const uint32_t *table = _lfsr_table[t];
+        const uint32_t  poly  = _polynomials[index];
+        uint32_t        state = bits & 0x1FFFF;
+        for (uint32_t n = 0; n <= (1u << LFSR_STEP_BITS); n++) {
+            for (uint32_t h = _lfsr_hash(state); table[h]; h = (h + 1) & ((1u << LFSR_HASH_BITS) - 1)) {
+                if ((table[h] & 0x1FFFF) == state) {
+                    uint32_t pos = (table[h] >> 17) << LFSR_STEP_BITS;
+                    return pos >= n ? pos - n : pos + LFSR_LENGTH - n;
+                }
+            }
+            state = ((state << 1) | _parity32(state & poly)) & 0x1FFFF;
+        }
+        return LH2_LFSR_SEARCH_ERROR_INDICATOR;
+    }
+    return LH2_LFSR_SEARCH_ERROR_INDICATOR;
+}
+
 uint32_t _lfsr_index_search(_lfsr_checkpoint_t *checkpoint, uint8_t index, uint32_t bits) {
 
     lfsr_17bits_t bits_local  = bits & 0x0001FFFF;  // initialize buffer to initial bits, masked
@@ -805,11 +950,11 @@ uint32_t _lfsr_index_search(_lfsr_checkpoint_t *checkpoint, uint8_t index, uint3
         b17         = buffer_down & 0x00000001;                                                      // save the "newest" bit of the buffer
         buffer_down = (buffer_down & (0x0001FFFE)) >> 1;                                             // shift the buffer right, backwards in time
         masked_buff = (buffer_down) & (polynomials_local);                                           // mask the buffer w/ the selected polynomial
-        buffer_down = buffer_down | (((__builtin_popcount(masked_buff) ^ b17) & 0x00000001) << 16);  // This weird line propagates the LSFR one bit into the past
+        buffer_down = buffer_down | ((_parity32(masked_buff) ^ b17) << 16);  // This weird line propagates the LSFR one bit into the past
         count_down++;
 
         // LSFR forward update
-        b1        = __builtin_popcount(buffer_up & polynomials_local) & 0x01;  // mask the buffer w/ the selected polynomial
+        b1        = _parity32(buffer_up & polynomials_local);  // mask the buffer w/ the selected polynomial
         buffer_up = ((buffer_up << 1) | b1) & (0x0001FFFF);
         count_up++;
     }
