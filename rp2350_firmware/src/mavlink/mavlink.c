@@ -74,7 +74,7 @@
 #define MAV_RX_PIN       1u
 
 #define MAV_STX          0xFDu
-#define MAV_SYSID        1u
+#define MAV_SYSID        1u   /* only until the flight controller is heard: then its own SYSID_THISMAV */
 #define MAV_COMPID       191u
 #define MAV_MSGID        331u
 
@@ -163,6 +163,8 @@ static struct {
     uint8_t  len;
     uint8_t  idx;
     bool     discard;      /* payload too long for buf — skip content, still parse */
+    uint8_t  sysid;        /* sender of the frame being parsed */
+    uint8_t  compid;
     uint32_t msgid;
     uint16_t crc;          /* running CRC over bytes [1..9+len] */
     uint8_t  crc_lo;       /* saved first CRC byte */
@@ -170,6 +172,11 @@ static struct {
 } s_rx;
 
 static bool  s_ekf_healthy        = false;
+/* System id of the flight controller, learnt from its HEARTBEAT / EKF_STATUS_REPORT. The Pico uses it as its own
+ * sysid (it is a component of that vehicle: the GCS bridge keeps only that sysid) and as the target of
+ * SET_GPS_GLOBAL_ORIGIN / COMMAND_LONG, which ArduPilot ignores when addressed to another system
+ * (second drone with SYSID_THISMAV = 2: no EKF origin, no geographic position). */
+static uint8_t s_fc_sysid         = MAV_SYSID;
 static float s_timesync_offset_ns = 0.0f;  /* EMA of (local_ns − fc_ns) */
 static bool  s_timesync_valid     = false;
 
@@ -221,6 +228,23 @@ static int64_t read_i64_le(const uint8_t *p)
 
 /* ---- RX parser ------------------------------------------------------------ */
 
+#define MSGID_HEARTBEAT      0u
+#define CRC_EXTRA_HEARTBEAT  50u
+#define MAV_COMP_AUTOPILOT1  1u
+#define MAV_AUTOPILOT_INVALID 8u
+
+/* The flight controller's HEARTBEAT reaches every MAVLink port whatever its SRx_ stream rates:
+ * learn its system id from it (see s_fc_sysid). */
+static void _dispatch_heartbeat(uint8_t crc_hi)
+{
+    if (s_rx.msgid != MSGID_HEARTBEAT || s_rx.discard || s_rx.len < 9u) return;
+    uint16_t received = (uint16_t)s_rx.crc_lo | ((uint16_t)crc_hi << 8u);
+    if (crc_accumulate(CRC_EXTRA_HEARTBEAT, s_rx.crc) != received) return;
+    if (s_rx.compid != MAV_COMP_AUTOPILOT1 || s_rx.buf[5] == MAV_AUTOPILOT_INVALID) return;
+    if (s_rx.sysid != 0u && s_rx.sysid != MAV_GCS_SYSID)
+        s_fc_sysid = s_rx.sysid;
+}
+
 static void _dispatch_ekf(uint8_t crc_hi)
 {
     if (s_rx.msgid != MSGID_EKF_STATUS || s_rx.discard || s_rx.len < 22u) return;
@@ -228,6 +252,9 @@ static void _dispatch_ekf(uint8_t crc_hi)
     uint16_t received = (uint16_t)s_rx.crc_lo | ((uint16_t)crc_hi << 8u);
     uint16_t computed = crc_accumulate(CRC_EXTRA_EKF, s_rx.crc);
     if (computed != received) return;
+
+    if (s_rx.sysid != 0u && s_rx.sysid != MAV_GCS_SYSID)
+        s_fc_sysid = s_rx.sysid;            /* EKF_STATUS_REPORT only comes from the autopilot */
 
     uint16_t flags = (uint16_t)s_rx.buf[20] | ((uint16_t)s_rx.buf[21] << 8u);
     s_ekf_healthy = ((flags & EKF_NEED_FLAGS) == EKF_NEED_FLAGS)
@@ -243,7 +270,7 @@ static void _send_timesync(int64_t tc1, int64_t ts1)
     f[0] = MAV_STX;
     f[1] = TIMESYNC_PL_LEN;
     f[4] = s_seq++;
-    f[5] = MAV_SYSID;
+    f[5] = s_fc_sysid;
     f[6] = MAV_COMPID;
     f[7] = (uint8_t)MSGID_TIMESYNC;
     write_i64_le(&f[10], tc1);
@@ -323,10 +350,12 @@ static void _rx_feed(uint8_t b)
         s_rx.state = RXS_SYSID;
         break;
     case RXS_SYSID:
+        s_rx.sysid = b;
         s_rx.crc = crc_accumulate(b, s_rx.crc);
         s_rx.state = RXS_COMPID;
         break;
     case RXS_COMPID:
+        s_rx.compid = b;
         s_rx.crc = crc_accumulate(b, s_rx.crc);
         s_rx.state = RXS_MSGID0;
         break;
@@ -351,6 +380,7 @@ static void _rx_feed(uint8_t b)
         s_rx.crc_lo = b; s_rx.state = RXS_CRC1;
         break;
     case RXS_CRC1:
+        _dispatch_heartbeat(b);
         _dispatch_ekf(b);
         _dispatch_timesync(b);
         s_rx.state = RXS_IDLE;
@@ -368,7 +398,7 @@ static void _send_frame(uint32_t msgid, uint8_t crc_extra, const uint8_t *payloa
     f[2] = 0u;                                  /* incompat flags */
     f[3] = 0u;                                  /* compat flags */
     f[4] = s_seq++;
-    f[5] = MAV_SYSID;
+    f[5] = s_fc_sysid;
     f[6] = MAV_COMPID;
     f[7] = (uint8_t)(msgid & 0xFFu);
     f[8] = (uint8_t)((msgid >> 8u) & 0xFFu);
@@ -401,7 +431,7 @@ static void _send_cmd_long(uint16_t cmd, float p1, float p2)
     f[0] = MAV_STX;
     f[1] = (uint8_t)PL;
     f[4] = s_seq++;
-    f[5] = MAV_SYSID;
+    f[5] = s_fc_sysid;
     f[6] = MAV_COMPID;
     f[7] = (uint8_t)(MSGID_CMD_LONG & 0xFFu);  /* 76 */
 
@@ -410,7 +440,7 @@ static void _send_cmd_long(uint16_t cmd, float p1, float p2)
 
     f[38] = (uint8_t)(cmd & 0xFFu);             /* command lo */
     f[39] = (uint8_t)(cmd >>  8u);              /* command hi */
-    f[40] = 1u;                                 /* target_system  */
+    f[40] = s_fc_sysid;                         /* target_system  */
     f[41] = 1u;                                 /* target_component */
 
     uint16_t crc = 0xFFFFu;
@@ -472,7 +502,7 @@ void mavlink_send_odometry(uint64_t usec, float x, float y, float z, float yaw, 
     frame[2] = 0u;
     frame[3] = 0u;
     frame[4] = s_seq++;
-    frame[5] = MAV_SYSID;
+    frame[5] = s_fc_sysid;
     frame[6] = MAV_COMPID;
     frame[7] = (uint8_t)( MAV_MSGID        & 0xFFu);
     frame[8] = (uint8_t)((MAV_MSGID >>  8u) & 0xFFu);
@@ -557,7 +587,7 @@ static void _send_lh2_tunnel(const uint8_t *data, uint8_t len)
     frame[0] = MAV_STX;
     frame[1] = 133u;
     frame[4] = s_seq++;
-    frame[5] = MAV_SYSID;
+    frame[5] = s_fc_sysid;
     frame[6] = MAV_COMPID;
     frame[7] = (uint8_t)(MSGID_TUNNEL & 0xFFu);
     frame[8] = (uint8_t)((MSGID_TUNNEL >> 8u) & 0xFFu);
@@ -706,7 +736,7 @@ void mavlink_send_show_time_and_origin(uint64_t now_us, bool origin)
         write_u32_le(&p[0], (uint32_t)FAKE_ORIGIN_LAT_E7);
         write_u32_le(&p[4], (uint32_t)FAKE_ORIGIN_LON_E7);
         write_u32_le(&p[8], (uint32_t)FAKE_ORIGIN_ALT_MM);
-        p[12] = 1u;                             /* target_system: the flight controller */
+        p[12] = s_fc_sysid;                     /* target_system: the flight controller */
         _send_frame(MSGID_SET_GPS_ORIGIN, CRC_EXTRA_SET_GPS_ORIGIN, p, SET_GPS_ORIGIN_LEN);
         last_origin_us = now_us;
     }

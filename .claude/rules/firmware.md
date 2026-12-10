@@ -57,6 +57,10 @@ All `db_lh2_init()` calls must run on **core 1** — they arm PIO IRQs on the ex
 
 Skybrush's ArduCopter fork (CMCopter-4.6 / 4.7) only arms for the show if `AP::gps().time_week() > 0` (`is_prepared_to_take_off()`), even with `SHOW_SYNC_MODE = 0` (countdown on the drone's own clock). With `SKYBRUSH_GPS_TIME` (main.c, default 1) the Pico sends `GPS_INPUT` at 5 Hz with no fix (`fix_type = 1`, everything ignored, made-up week 2400 + uptime) and `SET_GPS_GLOBAL_ORIGIN` (45.0 / 9.0 / 100 m, the bridge's `FAKE_ORIGIN`) every 5 s until 30 s after the EKF is healthy. `GPS_INPUT` is used only with `GPS_TYPE = 14` on the flight controller; the EKF ignores a no-fix GPS. In Live: environment **Outdoor**, origin 45.0 / 9.0, orientation = `BS_WORLD_HEADING_DEG`, AHL (the Server uploads a MAVLink show only with a geodetic coordinate system; the show frame has Y left of X like the room).
 
+## System id (several drones)
+
+The Pico learns the flight controller's `SYSID_THISMAV` from its HEARTBEAT (compid 1, reaches every port whatever the `SRx_` rates) or EKF_STATUS_REPORT (`s_fc_sysid` in `mavlink/mavlink.c`; 1 until heard). It uses it as its own sysid (the GCS bridge keeps only the vehicle's sysid) and as `target_system` of SET_GPS_GLOBAL_ORIGIN and COMMAND_LONG: ArduPilot ignores messages addressed to another system, so with the old fixed target 1 a second drone with `SYSID_THISMAV = 2` never got its EKF origin (no geographic position, 2026-12-10).
+
 ## TIMESYNC
 
 We do **not** send outgoing TIMESYNC requests. The offset EMA is seeded from the FC's own broadcasts (incoming `tc1=0` frames). See `_dispatch_timesync()` in `mavlink/mavlink.c`.
