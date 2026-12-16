@@ -581,6 +581,17 @@ body:not([data-fleet="swarm"]) #swarm-card { display: none; }
       <label class="row" style="gap:6px;cursor:pointer;" title="The stations of the Sandbox, to check the alignment"><input id="mesh-bs" type="checkbox" checked> Show base stations</label>
     </div>
     <div class="bs-card">
+      <div class="grp-lbl" style="display:block;">DARK · THE DRONES LIGHT THE ROOM</div>
+      <label class="row" style="gap:6px;cursor:pointer;" title="The room goes dark and every drone is a lamp that lights walls, floor and objects"><input id="mesh-dark" type="checkbox"> Dark mode</label>
+      <div class="row"><div class="lbl" style="width:70px;">Drone light</div><input id="dark-power" type="range" min="0.5" max="30" step="0.5" value="6" style="flex:1"></div>
+      <div class="row" title="Light left in the room without the drones"><div class="lbl" style="width:70px;">Room light</div><input id="dark-room" type="range" min="0" max="1" step="0.01" value="0.08" style="flex:1"></div>
+      <div class="row"><div class="lbl" style="width:70px;">Color</div>
+        <select id="dark-color-mode" style="flex:1;" title="Show LED: the color the drone's LED really has. A drone whose LED has not lit yet uses its own color; with One drone the LED is not known: the chosen color is used">
+          <option value="led">Show LED</option><option value="own">One color per drone</option><option value="pick">Chosen color</option></select>
+        <input id="dark-color" type="color" value="#ffe2b8" title="Chosen color (also used with One drone)"></div>
+      <label class="row" style="gap:6px;cursor:pointer;" title="Desks and walls stop the light (first 4 drones). Switch it off if the view is slow"><input id="dark-shadows" type="checkbox" checked> Shadows</label>
+    </div>
+    <div class="bs-card">
       <div class="grp-lbl" style="display:block;">ORIGIN</div>
       <div class="row">
         <button id="mesh-pick-origin" type="button" style="flex:1;" title="Click the lighthouse origin on the floor of the model">① Origin</button>
@@ -1060,6 +1071,7 @@ body:not([data-fleet="swarm"]) #swarm-card { display: none; }
 <div id="mesh-bar">
     <div><button id="mesh-nav-orbit" type="button" class="on">🔄 Orbit</button><button id="mesh-nav-walk" type="button">🚶 Walk</button>
       <button id="mesh-nav-inside" type="button">Go inside</button><button id="mesh-nav-above" type="button">From above</button>
+      <button id="mesh-nav-dark" type="button" title="Dark room lit by the drones">🌙 Dark</button>
       <label title="The view moves with the drone (in a swarm: the one selected in the Drone tab)"><input id="mesh-follow" type="checkbox"> Follow drone</label></div>
     <div id="mesh-nav-hint"></div>
   </div>
@@ -3237,7 +3249,7 @@ const BS_MODEL_URL = 'docs/valve-index-lighthousebasestation-gen2/source/lh_base
 const BS_MODEL_TEX = 'docs/valve-index-lighthousebasestation-gen2/textures/lh_basestation_valve_gen2.png';
 const MODEL_AXES = { front: [0, 0, -1], horiz: [-1, 0, 0], vert: [0, 1, 0] };
 let bsModel = null;
-scene.add(new THREE.AmbientLight(0xffffff, 1.4));
+const ambientLight = new THREE.AmbientLight(0xffffff, 1.4); scene.add(ambientLight);
 const keyLight = new THREE.DirectionalLight(0xffffff, 1.6); keyLight.position.set(2, 4, 3); scene.add(keyLight);
 new OBJLoader().load(BS_MODEL_URL, obj => {
   const tex = new THREE.TextureLoader().load(BS_MODEL_TEX, () => rebuild());
@@ -4327,7 +4339,7 @@ async function meshStore(mode, run) {
 function meshClear() {
   meshHolder.clear();
   mesh.meshes.forEach(m => m.geometry.dispose());
-  mesh.mats.forEach(m => { if (m.map) m.map.dispose(); m.dispose(); });
+  mesh.mats.forEach(m => { if (m.map) m.map.dispose(); m.userData.dark.dispose(); m.dispose(); });
   Object.assign(mesh, { name: null, meshes: [], mats: [], preset: null });
 }
 async function meshParse(files) {                     // [{name, blob}] -> THREE.Object3D
@@ -4371,6 +4383,9 @@ async function meshLoad(files, keep) {
         if (m.map) { m.map.colorSpace = THREE.SRGBColorSpace; m.map.anisotropy = renderer.capabilities.getMaxAnisotropy(); }
         const out = new THREE.MeshBasicMaterial({ map: m.map || null, vertexColors: !!m.vertexColors });
         out.userData.base = m.map ? new THREE.Color(1, 1, 1) : m.color.clone();
+        out.userData.dark = new THREE.MeshLambertMaterial({ map: out.map, vertexColors: out.vertexColors, color: out.userData.base,
+                                                            shadowSide: THREE.DoubleSide });
+        out.userData.dark.userData.lit = out;
         mats.set(m, out);
       }
       return mats.get(m);
@@ -4379,6 +4394,8 @@ async function meshLoad(files, keep) {
       if (!o.isMesh) return;
       o.material = Array.isArray(o.material) ? o.material.map(convert) : convert(o.material);
       triangles += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3;
+      meshNormals(o.geometry);
+      o.castShadow = o.receiveShadow = true;
       meshes.push(o);
     });
     if (!meshes.length) throw new Error('no surfaces in this file');
@@ -4391,7 +4408,7 @@ async function meshLoad(files, keep) {
     if (pose) mesh.up = pose.up || 'y';
     if (!pose && preset && Array.isArray(preset.origin)) pose = { origin: preset.origin.map(Number), yaw: Number(preset.yaw_deg) || 0 };
     meshSetPose({ up: mesh.up, ...(pose || meshDefaultPose()) });
-    meshLook();
+    meshLook(); darkMaterials();
     const size = new THREE.Box3().setFromObject(meshRoot, true).getSize(new THREE.Vector3());
     meshStatus(`${name} · ${Math.round(triangles).toLocaleString('en')} triangles · ${size.x.toFixed(1)} × ${size.z.toFixed(1)} × ${size.y.toFixed(1)} m` +
       (preset && !keep ? ' · origin read from the file' : ''));
@@ -4407,7 +4424,7 @@ async function meshLoad(files, keep) {
 }
 function meshLook() {                                  // brightness and walls seen from behind
   const k = +meshEl('mesh-bright').value, side = meshEl('mesh-cut').checked ? THREE.FrontSide : THREE.DoubleSide;
-  mesh.mats.forEach(m => { m.color.copy(m.userData.base).multiplyScalar(k); if (m.side !== side) { m.side = side; m.needsUpdate = true; } });
+  mesh.mats.forEach(m => { m.color.copy(m.userData.base).multiplyScalar(k); [m, m.userData.dark].forEach(x => { if (x.side !== side) { x.side = side; x.needsUpdate = true; } }); });
   try { localStorage.setItem('lh2.mesh.look', JSON.stringify({ k, cut: meshEl('mesh-cut').checked, bs: meshEl('mesh-bs').checked })); } catch (_e) { /* storage blocked */ }
 }
 try {
@@ -4661,6 +4678,7 @@ function meshUi() {
 }
 function meshEnter(on) {                              // from setMode
   meshRoot.visible = meshHelpers.visible = on;
+  darkSet();
   floorGrid.visible = !on;
   roomObjs.forEach(o => { o.visible = !on; });
   if (!on) { setWalk(false); meshPickStop(); return; }
@@ -4702,6 +4720,142 @@ function updateMesh(now) {                            // every frame
     if (hit) meshCursor.position.copy(hit.point);
   }
 }
+
+// ── dark room: the model becomes a lit surface and every drone carries a point light (with shadows) and a glow
+const DARK_MAX = 16, DARK_SHADOWS = 4;                // lights in the shader / lights with shadows
+const DARK_BG = new THREE.Color(0x020203), DARK_NIGHT = new THREE.Color(0x9fb4ff);
+const dark = { on: false, background: null, lights: [] };
+meshDropLines.userData.opacity = meshDropLines.material.opacity;
+const darkGlowTex = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d'), r = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(0.12, 'rgba(255,255,255,0.55)');
+  r.addColorStop(0.4, 'rgba(255,255,255,0.12)'); r.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = r; g.fillRect(0, 0, 128, 128);
+  return new THREE.CanvasTexture(c);
+})();
+
+// Smooth normals for models without them. Vertices split by the texture seams share one normal,
+// otherwise the light would show every seam.
+function meshNormals(geometry) {
+  if (geometry.attributes.normal) return;
+  const pos = geometry.attributes.position, ix = geometry.index, n = ix ? ix.count : pos.count;
+  const ids = new Map(), weld = new Uint32Array(pos.count);
+  for (let i = 0; i < pos.count; i++) {
+    const key = `${Math.round(pos.getX(i) * 1e4)},${Math.round(pos.getY(i) * 1e4)},${Math.round(pos.getZ(i) * 1e4)}`;
+    let id = ids.get(key);
+    if (id === undefined) ids.set(key, id = ids.size);
+    weld[i] = id;
+  }
+  const sum = new Float64Array(ids.size * 3), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+  for (let k = 0; k + 2 < n; k += 3) {
+    const v = [0, 1, 2].map(j => (ix ? ix.getX(k + j) : k + j));
+    a.fromBufferAttribute(pos, v[0]); b.fromBufferAttribute(pos, v[1]).sub(a); c.fromBufferAttribute(pos, v[2]).sub(a);
+    b.cross(c);                                        // length = twice the area: big faces count more
+    for (const i of v) { const o = 3 * weld[i]; sum[o] += b.x; sum[o + 1] += b.y; sum[o + 2] += b.z; }
+  }
+  const out = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    const o = 3 * weld[i], l = Math.hypot(sum[o], sum[o + 1], sum[o + 2]) || 1;
+    out[3 * i] = sum[o] / l; out[3 * i + 1] = sum[o + 1] / l; out[3 * i + 2] = sum[o + 2] / l;
+  }
+  geometry.setAttribute('normal', new THREE.BufferAttribute(out, 3));
+}
+function darkMaterials() {
+  const swap = m => (dark.on ? m.userData.dark || m : m.userData.lit || m);
+  mesh.meshes.forEach(o => { o.material = Array.isArray(o.material) ? o.material.map(swap) : swap(o.material); });
+  dark.lights.forEach(l => { l.light.shadow.needsUpdate = true; });
+}
+// The lamp is a few cm from the frame and would burn it white: in the dark the drone is a dim silhouette.
+function darkDrone(marker, on) {
+  if (!!marker.userData.dark === on) return;
+  marker.userData.dark = on;
+  marker.traverse(o => {
+    if (!o.isMesh) return;
+    if (on && o.material.isMeshStandardMaterial) {
+      o.userData.litMaterial = o.material;
+      o.userData.darkMaterial = o.userData.darkMaterial || new THREE.MeshBasicMaterial({ color: o.material.color.clone().multiplyScalar(0.3) });
+      o.material = o.userData.darkMaterial;
+    } else if (!on && o.userData.litMaterial) o.material = o.userData.litMaterial;
+  });
+}
+function darkSet() {                                   // after the switch or a change of mode
+  const on = appMode === 'mesh' && meshEl('mesh-dark').checked;
+  meshEl('mesh-nav-dark').classList.toggle('on', meshEl('mesh-dark').checked);
+  if (on === dark.on) return;
+  dark.on = on;
+  renderer.toneMapping = on ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;   // bright spots roll off instead of clipping
+  if (on) renderer.shadowMap.enabled = true;
+  else {
+    if (dark.background) scene.background = dark.background;
+    dark.background = null;
+    ambientLight.color.set(0xffffff); ambientLight.intensity = 1.4;
+    dark.lights.forEach(l => { l.light.visible = l.glow.visible = false; l.id = null; });
+    darkDrone(droneMarker, false);
+    swarm.drones.forEach(d => darkDrone(d.quad.marker, false));
+  }
+  keyLight.visible = !on;
+  meshDropLines.material.opacity = meshDropLines.userData.opacity * (on ? 0.3 : 1);
+  darkMaterials();
+}
+function darkLight() {                                 // one more light
+  const light = new THREE.PointLight(0xffffff, 0, 0, 2), shadow = light.shadow;
+  shadow.mapSize.set(512, 512); shadow.camera.near = 0.05; shadow.camera.far = 30;
+  shadow.bias = -0.004; shadow.normalBias = 0.03; shadow.radius = 2; shadow.autoUpdate = false;
+  const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: darkGlowTex, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false }));
+  glow.scale.setScalar(0.7);
+  scene.add(light, glow);
+  dark.lights.push({ light, glow, id: null, color: new THREE.Color(0, 0, 0), at: new THREE.Vector3(1e9, 0, 0) });
+}
+const darkWant = new THREE.Color(), darkBounce = new THREE.Color();
+function darkColorOf(d) {                              // d: swarm drone, or the single one (no id in the swarm)
+  const mode = meshEl('dark-color-mode').value;
+  if (mode === 'pick' || !d.rgb) return darkWant.set(meshEl('dark-color').value);
+  const L = d.info && d.info.light;
+  if (L && L[0] + L[1] + L[2] > 0) d.ledSeen = true;
+  if (mode === 'led' && d.ledSeen && L) return darkWant.setRGB(L[0] / 255, L[1] / 255, L[2] / 255, THREE.SRGBColorSpace);
+  return darkWant.copy(d.rgb);
+}
+function updateDark() {                                // every frame
+  if (!dark.on) return;
+  if (scene.background !== DARK_BG) { dark.background = scene.background; scene.background = DARK_BG; }
+  const drones = meshDroneMarkers().slice(0, DARK_MAX), shadows = meshEl('dark-shadows').checked;
+  const power = +meshEl('dark-power').value * Math.sqrt(2 / Math.max(2, drones.length));   // many drones: each a bit weaker, or the colors wash out
+  // The number of lights is compiled into the shaders: it grows by steps and the spare ones stay at zero.
+  while (dark.lights.length < drones.length) { const n = Math.max(2, dark.lights.length * 2); while (dark.lights.length < n) darkLight(); }
+  darkBounce.setRGB(0, 0, 0);
+  dark.lights.forEach((l, i) => {
+    const d = drones[i], cast = shadows && i < DARK_SHADOWS;
+    l.light.visible = true;
+    if (l.light.castShadow !== cast) { l.light.castShadow = cast; l.light.shadow.needsUpdate = true; }
+    l.glow.visible = !!d;
+    if (!d) { l.id = null; l.light.intensity = 0; return; }
+    darkDrone(d.quad.marker, true);
+    const want = darkColorOf(d);
+    if (l.id !== d.id) { l.id = d.id; l.color.copy(want); } else l.color.lerp(want, 0.35);
+    l.light.position.copy(d.quad.marker.position); l.light.position.y -= 0.05;      // the LED is under the frame
+    l.glow.position.copy(l.light.position);
+    l.light.color.copy(l.color); l.light.intensity = power;
+    l.glow.material.color.copy(l.color).multiplyScalar(Math.min(2, 0.6 + power / 12));
+    if (l.light.position.distanceToSquared(l.at) > 1e-4) { l.at.copy(l.light.position); l.light.shadow.needsUpdate = true; }
+    darkBounce.add(l.color);
+  });
+  // Light bounced by walls and floor, as an even glow in their mixed color.
+  darkBounce.multiplyScalar(power * 0.03);
+  ambientLight.color.copy(DARK_NIGHT).multiplyScalar(+meshEl('dark-room').value * 3).add(darkBounce);
+  ambientLight.intensity = 1;
+}
+const DARK_INPUTS = ['mesh-dark', 'dark-power', 'dark-room', 'dark-color-mode', 'dark-color', 'dark-shadows'];
+try {
+  const l = JSON.parse(localStorage.getItem('lh2.mesh.dark') || 'null');
+  if (l) DARK_INPUTS.forEach(id => { const e = meshEl(id); if (id in l) e[e.type === 'checkbox' ? 'checked' : 'value'] = l[id]; });
+} catch (_e) { /* storage blocked */ }
+DARK_INPUTS.forEach(id => meshEl(id).addEventListener('input', () => {
+  darkSet();
+  try { localStorage.setItem('lh2.mesh.dark', JSON.stringify(Object.fromEntries(DARK_INPUTS.map(k => { const e = meshEl(k); return [k, e.type === 'checkbox' ? e.checked : e.value]; })))); } catch (_e) { /* storage blocked */ }
+}));
+meshEl('mesh-nav-dark').addEventListener('click', () => meshEl('mesh-dark').click());
+
 meshUi();
 meshStore('readonly', s => s.get('current')).then(v => { if (v && v.files) meshLoad(v.files, true); }).catch(error => meshStatus(`Saved model not available: ${error.message}`, true));
 
@@ -4718,6 +4872,7 @@ function animate(now) {
   updateDroneAttitude();
   updateSwarm3d();
   updateMesh(now || 0);
+  updateDark();
   const socketConnected = trackingSocket && trackingSocket.readyState === WebSocket.OPEN;
   if ((trackingPolling && relayConnected) || socketConnected) {
     const status = trackingPolling && relayUdp && relayUdp.error ? relayUdp.error
