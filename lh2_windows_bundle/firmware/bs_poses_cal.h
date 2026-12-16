@@ -39,7 +39,7 @@ static const lh2_bs_pose_t BS_POSES[NUM_BS] = {
         .R = { {-0.033319f, -0.997133f, 0.067943f},
                {0.031851f, 0.066887f, 0.997252f},
                {-0.998937f, 0.035391f, 0.029531f} },
-    },
+    }, 
 };
 
 #endif /* BS_POSES_CAL_H */

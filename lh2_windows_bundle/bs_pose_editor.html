@@ -33,6 +33,7 @@ button, input, select, textarea { font-family: inherit; }
 .mode-switch button { background: #1e1e1e; color: #aaa; border: none; padding: 7px 12px; font-size: 13px; cursor: pointer; white-space: nowrap; }
 .mode-switch button + button { border-left: 1px solid #3a3a3a; }
 .mode-switch button.on[data-mode=sandbox] { background: #2c4a2f; color: #fff; font-weight: 600; }
+.mode-switch button.on[data-mode=mesh] { background: #5a4420; color: #fff; font-weight: 600; }
 .mode-switch button.on[data-mode=calib] { background: #1f4f7a; color: #fff; font-weight: 600; }
 .tb-btn.mode-hidden { display: none; }
 #right-col { position: absolute; top: 12px; right: 14px; z-index: 5; pointer-events: none;
@@ -52,6 +53,22 @@ body[data-mode=calib] #cal-hud { display: block; }
 #gizmo-bar { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 6; display: flex; gap: 6px;
   align-items: center; background: rgba(24,24,24,0.92); border: 1px solid #555; border-radius: 8px; padding: 6px 10px; font-size: 13px; }
 #gizmo-bar[hidden] { display: none; }
+#mesh-bar { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 6; display: none; flex-direction: column; gap: 5px;
+  align-items: center; background: rgba(24,24,24,0.92); border: 1px solid #555; border-radius: 8px; padding: 6px 10px; font-size: 13px; max-width: calc(100% - 28px); }
+body[data-mode=mesh] #mesh-bar { display: flex; }
+#mesh-bar > div { display: flex; gap: 6px; align-items: center; }
+#mesh-bar button { background: #262626; border: 1px solid #444; color: #ccc; border-radius: 5px; padding: 5px 10px; font-size: 13px; cursor: pointer; white-space: nowrap; }
+#mesh-bar button.on { background: #2f5f8a; border-color: #4f8fca; color: #fff; }
+#mesh-bar label { color: #ccc; cursor: pointer; white-space: nowrap; }
+#mesh-nav-hint { color: #9aa; font-size: 11px; }
+body[data-mode=mesh] #fit-view { display: none; }
+#mesh-status.bad { color: #ff8a8a; }
+#mesh-pick-text { min-height: 48px; color: #ffe08a; font-size: 12px; line-height: 1.4; }
+#sec-mesh button, #swarm-card .row button { background: #262626; border: 1px solid #444; color: #ccc; border-radius: 5px; padding: 6px 8px; font-size: 12px; cursor: pointer; }
+#sec-mesh button:hover:not(:disabled), #swarm-card .row button:hover { background: #333; color: #fff; }
+#sec-mesh button:disabled { color: #666; cursor: default; }
+#sec-mesh button.active { background: #6a5410; border-color: #d9b23a; color: #fff; }
+.mesh-nudge { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
 #gizmo-bar b { color: #fff; margin-right: 4px; }
 #gizmo-bar button { background: #262626; border: 1px solid #444; color: #ccc; border-radius: 5px; padding: 5px 10px; font-size: 13px; cursor: pointer; }
 #gizmo-bar button.on { background: #2f5f8a; border-color: #4f8fca; color: #fff; }
@@ -232,6 +249,26 @@ h1 { font-size: 14px; color: #fff; letter-spacing: 1px; }
 #cal-export { resize: vertical; color: #9ffd90; }
 /* mode switch, simulation, quality */
 .cal-mode { display: flex; border: 1px solid #444; border-radius: 6px; overflow: hidden; }
+#fleet-mode { margin: 0 0 8px; }
+#fleet-mode button { flex: 1; border: none; border-radius: 0; background: #1e1e1e; color: #aaa; padding: 7px; }
+#fleet-mode button.on { background: #2f5f8a; color: #fff; font-weight: 600; }
+body[data-fleet="swarm"] #tracking-card, body[data-fleet="swarm"] #fc-params-card,
+body[data-fleet="swarm"]:not([data-mode=calib]) #odo,
+body[data-fleet="swarm"] #lt-card, body[data-fleet="swarm"] #hud-wrap { display: none !important; }
+body:not([data-fleet="swarm"]) #swarm-card { display: none; }
+#swarm-list { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.sw-row { border: 1px solid #333; border-left: 4px solid var(--c); border-radius: 6px; padding: 5px 7px;
+          background: #1b1b1b; cursor: pointer; font-size: 11px; line-height: 1.5; }
+.sw-row.sel { border-color: #6aa9d8; border-left-color: var(--c); background: #1f2730; }
+.sw-row .sw-head { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.sw-row .sw-id { font-weight: 700; color: var(--c); }
+.sw-row .sw-pill { padding: 0 6px; border-radius: 8px; background: #333; color: #ccc; font-size: 10px; }
+.sw-row .sw-pill.ok { background: #1f4d2e; color: #8fe0a8; } .sw-row .sw-pill.bad { background: #5a2323; color: #ff9a9a; }
+.sw-row .sw-pill.warn { background: #5a4a1a; color: #ffd27a; } .sw-row .sw-pill.armed { background: #7a1f1f; color: #fff; }
+.sw-row .sw-led { width: 10px; height: 10px; border-radius: 50%; border: 1px solid #555; }
+.sw-row .sw-grid { display: grid; grid-template-columns: auto 1fr auto 1fr; gap: 0 6px; color: #bbb; }
+.sw-row .sw-grid b { color: #777; font-weight: 400; }
+.sw-row button { margin-left: auto; padding: 1px 6px; font-size: 10px; }
 #sec-calib .cal-mode button { flex: 1; border: none; border-radius: 0; background: #1e1e1e; color: #aaa; padding: 7px; }
 #sec-calib .cal-mode button.on { background: #2f5f8a; color: #fff; font-weight: 600; }
 #sec-calib .cal-mode button.on#cal-mode-sim { background: #5a3a8a; }
@@ -371,6 +408,7 @@ h1 { font-size: 14px; color: #fff; letter-spacing: 1px; }
   <div class="mode-switch" role="tablist" aria-label="3D view mode">
     <button data-mode="sandbox" title="Plan the system: add base stations, move and rotate them, check coverage">🧱 Sandbox</button>
     <button data-mode="calib" title="Calibrate: the 3D view starts empty and fills in as the calibration progresses">🧭 Calibration</button>
+    <button data-mode="mesh" title="See the drones live inside the 3D scan of the room">🏢 3D room</button>
   </div>
   <button class="tb-btn" data-sec="drone" title="Drone connection / ODOMETRY"><span class="ic">📡</span><span class="lb">Drone</span></button>
   <button class="tb-btn" data-sec="bs" data-modes="sandbox" title="Base stations: position and orientation"><span class="ic">🗼</span><span class="lb">Base stations</span></button>
@@ -380,6 +418,7 @@ h1 { font-size: 14px; color: #fff; letter-spacing: 1px; }
   <button class="tb-btn" data-sec="meas" title="Measure tool"><span class="ic">📏</span><span class="lb">Measure</span></button>
   <button class="tb-btn" data-sec="code" data-modes="sandbox" title="C code for bs_poses_cal.h"><span class="ic">&lt;/&gt;</span><span class="lb">Code</span></button>
   <button class="tb-btn" data-sec="calib" data-modes="calib" title="Auto-calibration capture"><span class="ic">🧭</span><span class="lb">Calib</span></button>
+  <button class="tb-btn" data-sec="mesh" data-modes="mesh" title="3D model of the room: file, origin, look"><span class="ic">🏢</span><span class="lb">Model</span></button>
   <button class="tb-btn" data-sec="mission" title="Automatic mission: fly a list of room points in GUIDED"><span class="ic">🛫</span><span class="lb">Mission</span></button>
   <button class="tb-btn" data-sec="track" title="Flight log: record the path and study how still the drone holds a point"><span class="ic">📈</span><span class="lb">Track</span></button>
   <button class="tb-btn" data-sec="help" title="Help"><span class="ic">❓</span></button>
@@ -391,6 +430,22 @@ h1 { font-size: 14px; color: #fff; letter-spacing: 1px; }
 <div id="panel">
   <div class="sec" id="sec-drone">
     <div class="sec-title">DRONE · MAVLINK ODOMETRY</div>
+    <div class="cal-mode" id="fleet-mode" title="One drone: direct UDP link to one drone (calibration, missions, parameters). Swarm: every drone of a Skybrush Server INDOOR">
+      <button id="fleet-one" class="on" type="button">One drone</button>
+      <button id="fleet-swarm" type="button">Swarm</button>
+    </div>
+    <div id="swarm-card" class="bs-card">
+      <div class="grp-lbl">SWARM · SKYBRUSH SERVER INDOOR</div>
+      <div class="row" title="Skybrush Server 2.53.2_INDOOR (extension lh2_indoor): address[:port] of its HTTP API, 5000 by default">
+        <div class="lbl" style="width:62px;">Server</div>
+        <input id="swarm-server" type="text" value="127.0.0.1:5000" spellcheck="false">
+      </div>
+      <div class="row"><button id="swarm-connect-btn" type="button" style="flex:1;">Connect</button></div>
+      <div id="swarm-status" class="hint">Disconnected</div>
+      <div id="swarm-list"></div>
+      <div class="hint">The drones send to the Skybrush Server, not to this PC: start the INDOOR server and Skybrush Live as for
+        a show. Click a drone to see its sensors; ⚑ flashes its LED white. Missions, parameters and calibration: One drone.</div>
+    </div>
     <div id="tracking-card" class="bs-card">
     <div class="grp-lbl">DRONE · MAVLINK ODOMETRY</div>
     <div class="row">
@@ -404,7 +459,11 @@ h1 { font-size: 14px; color: #fff; letter-spacing: 1px; }
       <div class="lbl" style="width:62px;">Drone IP</div>
       <input id="track-host" type="text" value="192.168.4.1" spellcheck="false">
       <div class="lbl" style="width:32px;">Port</div>
-      <input id="track-port" class="tracking-field" type="number" value="14550" min="1" max="65535">
+      <input id="track-port" class="tracking-field" type="number" value="14550" min="1" max="65535" title="UDP port of the drone (ESP32) the heartbeats go to">
+    </div>
+    <div class="row" title="UDP port on this PC the drone's packets arrive on (must match the destination set on the ESP32 / DroneBridge)">
+      <div class="lbl" style="width:62px;">PC port</div>
+      <input id="track-listen" class="tracking-field" type="number" value="14550" min="1" max="65535">
     </div>
     <div class="row" id="relay-row" title="display_real_time_windows.py on this PC (avvia.bat). Also used by the Calib tab.">
       <div class="lbl" style="width:62px;">Bridge</div>
@@ -418,7 +477,9 @@ h1 { font-size: 14px; color: #fff; letter-spacing: 1px; }
       <input id="hud-show" type="checkbox" checked> Show HUD</label>
     <label class="row" style="gap:6px;cursor:pointer;" title="Panel with how well each of the 4 sensors is seen by each station (UDP bridge link only)">
       <input id="vis-show" type="checkbox" checked> Show sensor view</label>
-    <div class="row" title="Each lighthouse position is drawn as a dot that fades and is removed after this many seconds">
+  </div>
+  <div id="trail-card" class="bs-card">
+    <div class="row" title="Each lighthouse position is drawn as a dot that fades and is removed after this many seconds (every drone in Swarm mode)">
       <div class="lbl" style="width:62px;">Trail</div>
       <input id="trail-s" type="number" value="60" min="2" max="300" step="5" style="width:70px;">
       <div class="lbl">s</div>
@@ -503,6 +564,49 @@ h1 { font-size: 14px; color: #fff; letter-spacing: 1px; }
       <label style="font-size:12px;color:#9a9a9a;"><input id="rm-show" type="checkbox" checked> show</label>
     </div>
   </div>
+  </div>
+  <div class="sec" id="sec-mesh">
+    <div class="sec-title">3D MODEL OF THE ROOM</div>
+    <div class="bs-card">
+      <div class="grp-lbl" style="display:block;">MODEL</div>
+      <div class="row">
+        <button id="mesh-load" type="button" style="flex:1;">Load model…</button>
+        <button id="mesh-remove" type="button" disabled>Remove</button>
+        <input id="mesh-file" type="file" multiple hidden accept=".glb,.gltf,.bin,.obj,.mtl,.png,.jpg,.jpeg,.webp">
+      </div>
+      <div id="mesh-status" class="hint">No model loaded.</div>
+      <div class="hint">A .glb, or the .obj selected together with its .mtl and images (also by dropping them on the view). In metres. It is kept on this PC for the next start.</div>
+      <div class="row"><div class="lbl" style="width:70px;">Brightness</div><input id="mesh-bright" type="range" min="0.5" max="3" step="0.05" value="1.3" style="flex:1"></div>
+      <label class="row" style="gap:6px;cursor:pointer;" title="Walls and ceiling are not drawn from outside, so you can look into the room"><input id="mesh-cut" type="checkbox" checked> See through walls from outside</label>
+      <label class="row" style="gap:6px;cursor:pointer;" title="The stations of the Sandbox, to check the alignment"><input id="mesh-bs" type="checkbox" checked> Show base stations</label>
+    </div>
+    <div class="bs-card">
+      <div class="grp-lbl" style="display:block;">ORIGIN</div>
+      <div class="row">
+        <button id="mesh-pick-origin" type="button" style="flex:1;" title="Click the lighthouse origin on the floor of the model">① Origin</button>
+        <button id="mesh-pick-x" type="button" style="flex:1;" title="Click a point on the +X axis">② +X axis</button>
+        <button id="mesh-floor" type="button" title="Put Z = 0 on the floor of the model">Z = floor</button>
+      </div>
+      <div class="row">
+        <button id="mesh-pick-bs" type="button" style="flex:1;" title="Click the stations you recognise in the model: the best fit gives origin and direction">Align on base stations</button>
+        <button id="mesh-pick-skip" type="button" hidden>Skip</button>
+        <button id="mesh-header" type="button" title="Read the calibrated stations from the firmware header">bs_poses_cal.h…</button>
+        <input id="mesh-header-file" type="file" accept=".h" hidden>
+      </div>
+      <div id="mesh-pick-text"></div>
+      <div class="row" title="Point of the model that is the lighthouse origin [m]">
+        <div class="lbl">X</div><input id="mesh-ox" type="number" step="0.01" value="0"><div class="lbl">Y</div><input id="mesh-oy" type="number" step="0.01" value="0"><div class="lbl">Z</div><input id="mesh-oz" type="number" step="0.01" value="0"></div>
+      <div class="row"><div class="lbl" style="width:auto;" title="Direction of the lighthouse +X axis in the model">+X direction °</div><input id="mesh-yaw" type="number" step="0.5" value="0">
+        <div class="lbl" style="width:auto;" title="Vertical axis of the file">Up</div><select id="mesh-up" style="width:56px;"><option value="y">Y</option><option value="z">Z</option></select></div>
+      <div class="row"><div class="lbl" style="width:auto;">Move the model by</div><select id="mesh-step" style="width:70px;"><option value="1">1 cm</option><option value="5" selected>5 cm</option><option value="20">20 cm</option></select>
+        <div class="lbl" style="width:auto;">(turn: 0.5° per cm)</div></div>
+      <div class="mesh-nudge">
+        <button type="button" data-mesh-nudge="x-">X −</button><button type="button" data-mesh-nudge="y-">Y −</button><button type="button" data-mesh-nudge="z-">Z −</button><button type="button" data-mesh-nudge="r-" title="Clockwise">↻</button>
+        <button type="button" data-mesh-nudge="x+">X +</button><button type="button" data-mesh-nudge="y+">Y +</button><button type="button" data-mesh-nudge="z+">Z +</button><button type="button" data-mesh-nudge="r+" title="Counter-clockwise">↺</button>
+      </div>
+      <div class="row"><button id="mesh-preset" type="button" hidden style="flex:1;" title="The origin saved inside the file">Back to the origin in the file</button></div>
+    </div>
+    <div class="hint">The drones are those of the Drone tab (one drone or swarm): connect there, then come back.</div>
   </div>
   <div class="sec" id="sec-fov">
     <div class="sec-title">FIELD OF VIEW</div>
@@ -953,7 +1057,13 @@ h1 { font-size: 14px; color: #fff; letter-spacing: 1px; }
   <canvas id="hud"></canvas>
   <button id="hud-close" title="Hide the HUD (Drone tab → Show HUD)">×</button>
 </div>
-<div id="gizmo-bar" hidden>
+<div id="mesh-bar">
+    <div><button id="mesh-nav-orbit" type="button" class="on">🔄 Orbit</button><button id="mesh-nav-walk" type="button">🚶 Walk</button>
+      <button id="mesh-nav-inside" type="button">Go inside</button><button id="mesh-nav-above" type="button">From above</button>
+      <label title="The view moves with the drone (in a swarm: the one selected in the Drone tab)"><input id="mesh-follow" type="checkbox"> Follow drone</label></div>
+    <div id="mesh-nav-hint"></div>
+  </div>
+  <div id="gizmo-bar" hidden>
   <b id="gizmo-name"></b>
   <button data-gm="translate" title="Move (T)">✥ Move</button>
   <button data-gm="rotate" title="Rotate (R)">⟳ Rotate</button>
@@ -975,6 +1085,8 @@ import * as THREE        from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MTLLoader } from 'three/addons/loaders/MTLLoader.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 
 // Opened by the LightHouse Studio desktop app (?bridge=<url>): it runs the bridge itself, so use it and
@@ -998,7 +1110,7 @@ let lastOdomPos = null;
 // 3D view mode: 'sandbox' (plan the anchors) or 'calib' (empty scene filled by the calibration).
 let appMode = 'sandbox';
 let selectedBs = -1;  // sandbox: base station attached to the move / rotate gizmo
-try { if (localStorage.getItem('lh2.mode') === 'calib') appMode = 'calib'; } catch (_e) { /* storage blocked */ }
+try { const m = localStorage.getItem('lh2.mode'); if (m === 'calib' || m === 'mesh') appMode = m; } catch (_e) { /* storage blocked */ }
 let lastOdomAt = 0;
 let odometryCount = 0;
 
@@ -1253,44 +1365,45 @@ const VIS_GOOD = 80, VIS_FAIR = 40;                          // % fresh rays: gr
 // 3D quadcopter (X frame, ~30 cm motor to motor), built in the drone's own frame: X forward, Y left, Z up.
 // The outer group turns world Z-up into three.js Y-up (as tv()); the body takes yaw (lighthouse), pitch and
 // roll (flight controller ATTITUDE).
-const droneMarker = new THREE.Group();
-droneMarker.rotation.x = -Math.PI / 2;
-const droneBody = new THREE.Group();
-droneMarker.add(droneBody);
-const droneProps = [];
-const droneSensorDots = [];
-{
+function buildQuad(frameColor = 0x2b2f36) {   // also one per drone in Swarm mode
+  const marker = new THREE.Group();
+  marker.rotation.x = -Math.PI / 2;
+  const body = new THREE.Group();
+  marker.add(body);
+  const props = [], dots = [];
   const mat = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.6, metalness: 0.2, ...extra });
-  const frame = mat(0x2b2f36), motorMat = mat(0x8a8f99, { metalness: 0.6 });
-  droneBody.add(new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.07, 0.035), frame));
+  const frame = mat(frameColor), motorMat = mat(0x8a8f99, { metalness: 0.6 });
+  body.add(new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.07, 0.035), frame));
   const arm = 0.11;                                   // centre -> motor
   for (const a of [45, -45]) {
     const bar = new THREE.Mesh(new THREE.BoxGeometry(2 * arm, 0.014, 0.01), frame);
-    bar.rotation.z = a * Math.PI / 180; droneBody.add(bar);
+    bar.rotation.z = a * Math.PI / 180; body.add(bar);
   }
   for (const a of [45, -45, 135, -135]) {             // front-left, front-right, rear-left, rear-right
     const x = arm * Math.cos(a * Math.PI / 180), y = arm * Math.sin(a * Math.PI / 180);
     const motor = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.025, 16), motorMat);
-    motor.rotation.x = Math.PI / 2; motor.position.set(x, y, 0.01); droneBody.add(motor);
+    motor.rotation.x = Math.PI / 2; motor.position.set(x, y, 0.01); body.add(motor);
     const front = Math.abs(a) < 90;
     const prop = new THREE.Mesh(new THREE.CircleGeometry(0.065, 32),
       new THREE.MeshBasicMaterial({ color: front ? 0xff6a3d : 0x6fb5ee, transparent: true, opacity: 0.35,
                                     side: THREE.DoubleSide, depthWrite: false }));
-    prop.position.set(x, y, 0.026); droneBody.add(prop);
+    prop.position.set(x, y, 0.026); body.add(prop);
     const blade = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.012, 0.002), mat(front ? 0xff6a3d : 0x6fb5ee));
-    blade.position.set(x, y, 0.027); blade.userData.dir = a > 0 === front ? 1 : -1; droneBody.add(blade);
-    droneProps.push(blade);
+    blade.position.set(x, y, 0.027); blade.userData.dir = a > 0 === front ? 1 : -1; body.add(blade);
+    props.push(blade);
   }
   const nose = new THREE.Mesh(new THREE.ConeGeometry(0.018, 0.05, 16), mat(0xff3b30));
-  nose.rotation.z = -Math.PI / 2; nose.position.set(0.08, 0, 0); droneBody.add(nose);
+  nose.rotation.z = -Math.PI / 2; nose.position.set(0.08, 0, 0); body.add(nose);
   // the 4 x 4 cm sensor board on top; dots coloured by how well each sensor is seen (vis panel)
   const board = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 0.004), mat(0x1d6b3a));
-  board.position.set(0, 0, 0.02); droneBody.add(board);
+  board.position.set(0, 0, 0.02); body.add(board);
   for (const [x, y] of BOARD_SENSORS_FLU) {
     const dot = new THREE.Mesh(new THREE.SphereGeometry(0.006, 12, 8), new THREE.MeshBasicMaterial({ color: 0x777777 }));
-    dot.position.set(x, y, 0.025); droneBody.add(dot); droneSensorDots.push(dot);
+    dot.position.set(x, y, 0.025); body.add(dot); dots.push(dot);
   }
+  return { marker, body, props, dots };
 }
+const { marker: droneMarker, body: droneBody, props: droneProps, dots: droneSensorDots } = buildQuad();
 droneMarker.visible = false;
 scene.add(droneMarker);
 const droneLabel = addLabel('DRONE', 0, 0, 0, '#ffb347');
@@ -1353,9 +1466,9 @@ function updateDroneAttitude() {                       // yaw: lighthouse; roll 
 function updateDronePosition(position) {
   const point = tv(position.x, position.y, position.z);
   droneMarker.position.copy(point);
-  droneMarker.visible = appMode === 'sandbox';
+  droneMarker.visible = appMode !== 'calib';
   droneLabel.position.copy(point).add(new THREE.Vector3(0, 0.2, 0));
-  droneLabel.visible = appMode === 'sandbox';
+  droneLabel.visible = appMode !== 'calib';
 
   droneTrail.push({ p: point.clone(), t: Date.now() });
 
@@ -1406,7 +1519,7 @@ function updateVis(vis) {
   renderVis();
 }
 function renderVis() {
-  const on = visShow.checked && !!visData && appMode === 'sandbox';
+  const on = visShow.checked && !!visData && appMode !== 'calib';
   visPanel.classList.toggle('show', on);
   droneSensorDots.forEach((dot, s) => dot.material.color.set(visData
     ? (n => n >= 2 ? '#4fd17a' : n === 1 ? '#ffcc44' : '#ff5a5a')(visStationsSeeing(visData.fresh[s])) : '#777777'));
@@ -2965,6 +3078,23 @@ function disconnectTracking() {
   updateLogTimer(null);
 }
 
+// Drone link fields (drone IP, drone port, PC port) are remembered between sessions.
+let relayUdp = null;  // {listen, error} of the bridge's UDP port, from /api/odometry
+const LINK_FIELDS = ['track-host', 'track-port', 'track-listen'];
+function saveLink() {
+  try { localStorage.setItem('lh2.link', JSON.stringify(Object.fromEntries(LINK_FIELDS.map(id => [id, document.getElementById(id).value])))); }
+  catch (_e) { /* storage blocked */ }
+}
+try {
+  const saved = JSON.parse(localStorage.getItem('lh2.link') || 'null');
+  if (saved) LINK_FIELDS.forEach(id => { if (saved[id]) document.getElementById(id).value = saved[id]; });
+} catch (_e) { /* storage blocked */ }
+// A new PC port while connected: reconnect, so the bridge moves to it at once.
+document.getElementById('track-listen').addEventListener('change', () => {
+  saveLink();
+  if (trackingPolling) { trackConnectButton.click(); trackConnectButton.click(); }
+});
+
 trackConnectButton.addEventListener('click', () => {
   if (trackingSocket || trackingPolling) {
     disconnectTracking();
@@ -2974,6 +3104,9 @@ trackConnectButton.addEventListener('click', () => {
   const mode = trackMode.value;
   const host = document.getElementById('track-host').value.trim();
   const port = Number(document.getElementById('track-port').value) || 14550;
+  const listen = Number(document.getElementById('track-listen').value) || 14550;
+  saveLink();
+  relayUdp = null;
   let url;
   try {
     if (mode === 'udp') {
@@ -2984,6 +3117,7 @@ trackConnectButton.addEventListener('click', () => {
       if (host) api.searchParams.set('host', host);
       else api.searchParams.delete('host');
       api.searchParams.set('port', String(port));
+      api.searchParams.set('listen', String(listen));
 
       trackingPolling = true;
       relayConnected = false;
@@ -3001,6 +3135,7 @@ trackConnectButton.addEventListener('click', () => {
           const state = await response.json();
           if (!trackingPolling) return;
           relayConnected = true;
+          relayUdp = state.udp || null;
           updateHud(state.fc);
           updateVis(state.vis);
           updateMission(state.mission);
@@ -3063,7 +3198,8 @@ trackConnectButton.addEventListener('click', () => {
 addLine(0,0,0, 0.5,0,0, 0xFF3333, 4); addLabel('X', 0.58,0,0, '#FF5555');
 addLine(0,0,0, 0,0.5,0, 0x33FF33, 4); addLabel('Y', 0,0.58,0, '#55FF55');
 addLine(0,0,0, 0,0,0.5, 0x3388FF, 4); addLabel('Z', 0,0,0.58, '#5588FF');
-scene.add(new THREE.GridHelper(20, 20, 0x444444, 0x282828));
+const floorGrid = new THREE.GridHelper(20, 20, 0x444444, 0x282828);
+scene.add(floorGrid);
 
 let roomObjs = [];
 function drawRoom() {
@@ -3086,6 +3222,7 @@ function drawRoom() {
   floor.rotation.x = -Math.PI / 2; floor.position.y = -h / 2 + 0.002;
   group.add(floor);
   group.position.copy(tv(x0 + w / 2, y0 + d / 2, h / 2));
+  group.visible = appMode !== 'mesh';                  // the scanned room takes its place
   scene.add(group); roomObjs.push(group);
 }
 ['rm-w','rm-d','rm-h','rm-x','rm-y','rm-color','bg-color','rm-opacity','rm-show']
@@ -3147,7 +3284,8 @@ function drawBasestations() {
   bsSceneObjs.forEach(o => { scene.remove(o); if (o.geometry) o.geometry.dispose(); });
   bsSceneObjs = [];
   sandboxHolders = [];
-  if (appMode !== 'sandbox') return;  // calibration mode starts from an empty scene
+  if (appMode === 'calib') return;  // calibration mode starts from an empty scene
+  if (appMode === 'mesh' && !document.getElementById('mesh-bs').checked) return;
   const push = o => { scene.add(o); bsSceneObjs.push(o); };
 
   const fovHVal = parseFloat(fovHInp.value) || 150;
@@ -3167,7 +3305,8 @@ function drawBasestations() {
     const d = document.createElement('div');
     d.className = 'label3d'; d.textContent = bs.name;
     d.style.color = '#' + col.toString(16).padStart(6, '0');
-    const lo = new CSS2DObject(d); lo.position.copy(tv(px, py, pz + 0.2)); push(lo);
+    const lo = new CSS2DObject(d); lo.position.copy(tv(px, py, pz + (appMode === 'mesh' ? -0.2 : 0.2))); push(lo);
+    if (appMode === 'mesh') return;                  // in the scanned room: only the station itself
 
     const axes = [[col0, 0xff4444, 'X'], [col1, 0x44ff44, 'Y'], [col2, 0x4488ff, 'Z']];
     axes.forEach(([v, ac, name]) => {
@@ -3723,7 +3862,9 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
 
   raycaster.setFromCamera(mouse, camera);
   const target = new THREE.Vector3();
-  raycaster.ray.intersectPlane(planeZ0, target);
+  const onMesh = appMode === 'mesh' && raycaster.intersectObjects(mesh.meshes, false)[0];
+  if (onMesh) target.copy(onMesh.point);              // 3D room: measure on the scanned surfaces
+  else if (!raycaster.ray.intersectPlane(planeZ0, target)) return;
 
   if (!measPointA) {
     measPointA = revTv(target);
@@ -3870,22 +4011,720 @@ function rebuild() {
 renderList();
 rebuild();
 
+// ─── Swarm mode: every drone of a Skybrush Server INDOOR (bridge /api/swarm → X-LH2-STATE) ───
+// One quad, label and trail per drone; the list in the Drone tab; the sensor view follows the selected drone.
+const SWARM_COLORS = ['#ffb347', '#4fc3f7', '#81c784', '#f06292', '#ba68c8', '#ffd54f', '#4db6ac', '#e57373'];
+const SWARM_STALE_S = 1.0;                          // lighthouse position older than this: drawn faded
+const swarmGroup = new THREE.Group();
+scene.add(swarmGroup);
+const swarm = { polling: false, timer: null, pending: false, drones: new Map(), selected: null, data: null, okAt: 0 };
+const swarmEl = id => document.getElementById(id);
+let fleetMode = 'one';
+
+function swarmColor(index) { return SWARM_COLORS[index % SWARM_COLORS.length]; }
+
+function swarmDrone(id) {                           // the 3D objects of one drone, made on first sight
+  let d = swarm.drones.get(id);
+  if (d) return d;
+  const color = swarmColor(swarm.drones.size);
+  const quad = buildQuad(new THREE.Color(color).multiplyScalar(0.55).getHex());
+  const led = new THREE.Mesh(new THREE.SphereGeometry(0.022, 16, 12), new THREE.MeshBasicMaterial({ color: 0x000000 }));
+  led.position.set(0, 0, -0.035); quad.body.add(led);          // the show LED, under the frame
+  swarmGroup.add(quad.marker);
+  const div = document.createElement('div');
+  div.className = 'label3d'; div.style.color = color;
+  const label = new CSS2DObject(div); scene.add(label);
+  const TRAIL_N = 4000;
+  const geom = new THREE.BufferGeometry();
+  geom.setAttribute('position', new THREE.BufferAttribute(new Float32Array(TRAIL_N * 3), 3).setUsage(THREE.DynamicDrawUsage));
+  geom.setAttribute('color', new THREE.BufferAttribute(new Float32Array(TRAIL_N * 4), 4).setUsage(THREE.DynamicDrawUsage));
+  geom.setDrawRange(0, 0);
+  const points = new THREE.Points(geom, new THREE.PointsMaterial({
+    size: 0.035, map: trailDotTex, vertexColors: true, transparent: true, alphaTest: 0.02, depthWrite: false }));
+  points.frustumCulled = false;
+  swarmGroup.add(points);
+  d = { id, color, rgb: new THREE.Color(color), quad, led, label, div, geom, points, TRAIL_N,
+        trail: [], target: null, lastCount: null, info: null, placed: false };
+  swarm.drones.set(id, d);
+  return d;
+}
+
+function swarmRemoveAll() {
+  for (const d of swarm.drones.values()) {
+    swarmGroup.remove(d.quad.marker); swarmGroup.remove(d.points); scene.remove(d.label);
+    d.geom.dispose();
+  }
+  swarm.drones.clear();
+  swarm.selected = null;
+}
+
+function swarmUpdate(data) {                         // one /api/swarm reply
+  swarm.data = data;
+  if (data.connected) swarm.okAt = Date.now();
+  for (const info of data.drones || []) {
+    const d = swarmDrone(info.id);
+    d.info = info;
+    const p = info.pos;
+    if (p && p.count !== d.lastCount) {
+      d.lastCount = p.count;
+      d.target = tv(p.x, p.y, p.z);
+      if (!d.placed) { d.quad.marker.position.copy(d.target); d.placed = true; }
+      if (p.age != null && p.age < SWARM_STALE_S) d.trail.push({ p: d.target.clone(), t: Date.now() });
+    }
+    const L = info.light || [0, 0, 0];
+    d.led.material.color.setRGB(L[0] / 255, L[1] / 255, L[2] / 255);
+    const v = info.vis;
+    d.quad.dots.forEach((dot, s) => dot.material.color.set(v
+      ? (n => n >= 2 ? '#4fd17a' : n === 1 ? '#ffcc44' : '#ff5a5a')(visStationsSeeing(v.fresh[s])) : '#777777'));
+  }
+  if (!swarm.selected && data.drones && data.drones.length) swarm.selected = data.drones[0].id;
+  const sel = swarm.drones.get(swarm.selected);
+  updateVis(sel && sel.info ? sel.info.vis : null);
+  swarmRenderList();
+}
+
+function swarmFmt(v, digits = 2) { return v == null || !Number.isFinite(v) ? '—' : v.toFixed(digits); }
+
+function swarmRenderList() {
+  const list = swarmEl('swarm-list'), data = swarm.data;
+  const status = !swarm.polling ? 'Disconnected'
+    : !data ? 'Connecting…'
+    : data.error ? data.error
+    : !data.connected ? 'Waiting for the Skybrush Server…'
+    : `${(data.drones || []).length} drone(s) · ${data.server.replace(/\/api\/v1\/$/, '')}`;
+  swarmEl('swarm-status').textContent = status;
+  if (!swarm.polling) { list.innerHTML = ''; return; }
+  const rows = [];
+  for (const d of swarm.drones.values()) {
+    const i = d.info;
+    if (!i) continue;
+    const p = i.pos, live = p && p.age != null && p.age < SWARM_STALE_S;
+    const pill = (text, cls) => `<span class="sw-pill ${cls}">${text}</span>`;
+    const lh = !p ? pill('no lighthouse', 'bad') : live ? pill('LH live', 'ok') : pill(`LH ${swarmFmt(p.age, 1)} s old`, 'warn');
+    const ekf = i.ekf_ok == null ? '' : i.ekf_ok ? pill('EKF ok', 'ok') : pill('EKF not ready', 'bad');
+    const st = i.stations == null ? '—' : `${i.stations} / ${(i.vis && i.vis.n_bs) || 4}`;
+    const show = i.show && i.show.stage && i.show.stage !== 'OFF' ? ` · ${i.show.stage.toLowerCase()} ${swarmFmt(i.show.elapsed, 0)} s` : '';
+    const L = i.light || [0, 0, 0];
+    rows.push(`<div class="sw-row${d.id === swarm.selected ? ' sel' : ''}" data-id="${d.id}" style="--c:${d.color}">
+      <div class="sw-head"><span class="sw-id">${d.id}</span>
+        <span class="sw-led" style="background:rgb(${L.join(',')})" title="show LED"></span>
+        ${!i.connected ? pill('offline', 'bad') : i.armed ? pill('ARMED', 'armed') : pill('disarmed', '')}
+        ${lh} ${ekf}
+        <button type="button" data-identify="${d.id}" title="Flash this drone's LED white for 3 s">⚑</button></div>
+      <div class="sw-grid">
+        <b>mode</b><span>${i.mode || '—'}${show}</span><b>batt</b><span>${swarmFmt(i.voltage, 1)} V${i.battery != null ? ` · ${i.battery}%` : ''}</span>
+        <b>x y z</b><span>${p ? `${swarmFmt(p.x)} ${swarmFmt(p.y)} ${swarmFmt(p.z)}` : '—'}</span>
+        <b>yaw</b><span>${p && p.yaw != null ? swarmFmt(p.yaw, 0) + '°' : '—'}</span>
+        <b>stations</b><span title="stations that see at least 3 of the 4 sensors">${st}</span>
+        <b>EKF−LH</b><span title="horizontal distance between the EKF position and the lighthouse position">${i.ekf_err != null ? (100 * i.ekf_err).toFixed(0) + ' cm' : '—'}</span>
+      </div></div>`);
+  }
+  list.innerHTML = rows.join('') || '<div class="hint">No drones on the server yet.</div>';
+}
+
+swarmEl('swarm-list').addEventListener('click', async ev => {
+  const identify = ev.target.closest('[data-identify]');
+  if (identify) {
+    ev.stopPropagation();
+    try {
+      const r = await fetch(swarmApi('/api/swarm/identify', { id: identify.dataset.identify }), { cache: 'no-store' });
+      const body = await r.json().catch(() => ({}));
+      if (!r.ok || body.error) throw new Error(body.error || r.statusText);
+    } catch (error) {
+      swarmEl('swarm-status').textContent = `LED: ${error.message}`;
+    }
+    return;
+  }
+  const row = ev.target.closest('.sw-row');
+  if (row) { swarm.selected = row.dataset.id; swarmUpdate(swarm.data || {}); }
+});
+
+function swarmApi(path, params = {}) {
+  const url = new URL(path, new URL(document.getElementById('relay-url').value.trim()));
+  url.searchParams.set('server', swarmEl('swarm-server').value.trim());
+  Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
+  return url;
+}
+
+function swarmConnect() {
+  try { localStorage.setItem('lh2.swarm.server', swarmEl('swarm-server').value.trim()); } catch (_e) { /* storage blocked */ }
+  swarm.polling = true; swarm.data = null;
+  swarmEl('swarm-connect-btn').textContent = 'Disconnect';
+  swarmEl('swarm-connect-btn').classList.add('active');
+  const poll = async () => {
+    if (!swarm.polling || swarm.pending) return;
+    swarm.pending = true;
+    try {
+      const r = await fetch(swarmApi('/api/swarm'), { cache: 'no-store' });
+      const data = await r.json();
+      if (!r.ok) throw new Error(data.error || r.statusText);
+      if (swarm.polling) swarmUpdate(data);
+    } catch (error) {
+      if (swarm.polling) { swarm.data = { error: `Bridge: ${error.message} — ${BRIDGE_HINT}` }; swarmRenderList(); }
+    } finally { swarm.pending = false; }
+  };
+  poll();
+  swarm.timer = setInterval(poll, 100);
+}
+
+function swarmDisconnect() {
+  swarm.polling = false;
+  if (swarm.timer) clearInterval(swarm.timer);
+  swarm.timer = null;
+  swarmEl('swarm-connect-btn').textContent = 'Connect';
+  swarmEl('swarm-connect-btn').classList.remove('active');
+  swarmRemoveAll();
+  updateVis(null);
+  swarmRenderList();
+}
+
+swarmEl('swarm-connect-btn').addEventListener('click', () => (swarm.polling ? swarmDisconnect() : swarmConnect()));
+swarmEl('swarm-server').addEventListener('change', () => { if (swarm.polling) { swarmDisconnect(); swarmConnect(); } });
+document.getElementById('trail-clear').addEventListener('click', () => { for (const d of swarm.drones.values()) d.trail.length = 0; });
+
+function setFleetMode(mode) {
+  fleetMode = mode;
+  try { localStorage.setItem('lh2.fleet', mode); } catch (_e) { /* storage blocked */ }
+  document.body.dataset.fleet = mode;
+  swarmEl('fleet-one').classList.toggle('on', mode === 'one');
+  swarmEl('fleet-swarm').classList.toggle('on', mode === 'swarm');
+  if (mode === 'swarm') {
+    if (trackingSocket || trackingPolling) disconnectTracking();   // the drones talk to the Skybrush Server now
+    droneMarker.visible = droneLabel.visible = false;
+    droneTrail.length = 0;
+  } else if (swarm.polling) {
+    swarmDisconnect();
+  }
+  renderVis();
+}
+swarmEl('fleet-one').addEventListener('click', () => { if (fleetMode !== 'one') setFleetMode('one'); });
+swarmEl('fleet-swarm').addEventListener('click', () => { if (fleetMode !== 'swarm') setFleetMode('swarm'); });
+try {
+  const server = localStorage.getItem('lh2.swarm.server');
+  if (server) swarmEl('swarm-server').value = server;
+  if (localStorage.getItem('lh2.fleet') === 'swarm') setFleetMode('swarm');
+} catch (_e) { /* storage blocked */ }
+
+function updateSwarm3d() {                          // every frame: glide to the latest position, attitude, trails
+  const show = appMode !== 'calib' && fleetMode === 'swarm';
+  swarmGroup.visible = show;
+  const now = Date.now(), keepMs = (+trailSecondsEl.value || 60) * 1000, d2r = Math.PI / 180;
+  for (const d of swarm.drones.values()) {
+    const i = d.info, p = i && i.pos;
+    const live = !!(p && p.age != null && p.age < SWARM_STALE_S);
+    d.quad.marker.visible = !!d.target;
+    d.label.visible = show && !!d.target;
+    if (d.target) {
+      d.quad.marker.position.lerp(d.target, 0.35);
+      d.label.position.copy(d.quad.marker.position).add(new THREE.Vector3(0, 0.2, 0));
+      const roll = i && Number.isFinite(i.roll) ? i.roll : 0, pitch = i && Number.isFinite(i.pitch) ? i.pitch : 0;
+      d.quad.body.rotation.set(roll * d2r, -pitch * d2r, (p && p.yaw != null ? p.yaw : 0) * d2r, 'ZYX');
+      const spin = i && i.armed ? 0.9 : 0;
+      for (const b of d.quad.props) b.rotation.z += spin * b.userData.dir;
+      const text = `${d.id}${live ? '' : ' · no LH'}${i && i.armed ? ' · ARMED' : ''}`;
+      if (d.div.textContent !== text) d.div.textContent = text;
+      d.div.style.opacity = live ? '1' : '0.45';
+      d.div.style.fontWeight = d.id === swarm.selected ? '700' : '400';
+    }
+    let drop = 0;
+    while (drop < d.trail.length && now - d.trail[drop].t > keepMs) drop++;
+    if (drop) d.trail.splice(0, drop);
+    if (d.trail.length > d.TRAIL_N) d.trail.splice(0, d.trail.length - d.TRAIL_N);
+    const pos = d.geom.attributes.position.array, col = d.geom.attributes.color.array;
+    d.trail.forEach((t, k) => {
+      const age = (now - t.t) / keepMs;
+      pos[3 * k] = t.p.x; pos[3 * k + 1] = t.p.y; pos[3 * k + 2] = t.p.z;
+      col[4 * k] = d.rgb.r; col[4 * k + 1] = d.rgb.g; col[4 * k + 2] = d.rgb.b; col[4 * k + 3] = 0.9 - 0.75 * age;
+    });
+    d.geom.setDrawRange(0, d.trail.length);
+    d.geom.attributes.position.needsUpdate = d.geom.attributes.color.needsUpdate = true;
+  }
+}
+
+// ─── 3D room: a scanned mesh of the room (GLB, or OBJ + MTL + textures) around the live drones ───
+// The model keeps its own coordinates; the origin (a model point, written Z-up: x, -z, y for a Y-up file) and
+// the direction of +X in the model place it in the lighthouse frame: world = Rz(-yaw) · (model - origin).
+// The files stay on this PC (IndexedDB of the app); a GLB may carry its origin in scene.extras.lh2.
+const meshEl = id => document.getElementById(id);
+const meshRoot = new THREE.Group(), meshHolder = new THREE.Group();   // holder: model -> three.js Y-up
+meshRoot.add(meshHolder); meshRoot.visible = false; scene.add(meshRoot);
+const meshHelpers = new THREE.Group(); meshHelpers.visible = false; scene.add(meshHelpers);
+const mesh = { name: null, origin: [0, 0, 0], yaw: 0, up: 'y', floor: 0, preset: null, meshes: [], mats: [],
+               pick: null, pairs: [], loading: false };
+for (const [v, c] of [[[1, 0, 0], 0xff4040], [[0, 1, 0], 0x40ff40], [[0, 0, 1], 0x4090ff]]) {   // axes, never hidden by the floor
+  const a = new THREE.ArrowHelper(tv(...v), new THREE.Vector3(), 0.6, c, 0.12, 0.06);
+  a.traverse(o => { if (o.material) { o.material.depthTest = false; o.renderOrder = 5; } });
+  meshHelpers.add(a);
+}
+// Vertical line from each drone to the floor: shows where it is over the room.
+const MESH_DROPS = 64;
+const meshDropGeom = new THREE.BufferGeometry();
+meshDropGeom.setAttribute('position', new THREE.BufferAttribute(new Float32Array(MESH_DROPS * 6), 3).setUsage(THREE.DynamicDrawUsage));
+const meshDropLines = new THREE.LineSegments(meshDropGeom, new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.45 }));
+meshDropLines.frustumCulled = false; meshHelpers.add(meshDropLines);
+const meshCursor = new THREE.Mesh(new THREE.SphereGeometry(0.03, 20, 12), new THREE.MeshBasicMaterial({ color: 0xffe040, depthTest: false }));
+meshCursor.renderOrder = 6; meshCursor.visible = false; meshHelpers.add(meshCursor);
+
+function meshStatus(text, bad = false) { const e = meshEl('mesh-status'); e.textContent = text; e.classList.toggle('bad', bad); }
+
+// ── placement
+function meshApply() {
+  const th = mesh.yaw * Math.PI / 180;
+  meshHolder.rotation.x = mesh.up === 'z' ? -Math.PI / 2 : 0;
+  meshRoot.rotation.y = -th;
+  meshRoot.position.copy(tv(...mesh.origin)).applyAxisAngle(new THREE.Vector3(0, 1, 0), -th).negate();
+  meshRoot.updateMatrixWorld(true);
+  ['x', 'y', 'z'].forEach((k, i) => { meshEl('mesh-o' + k).value = +mesh.origin[i].toFixed(3); });
+  meshEl('mesh-yaw').value = +mesh.yaw.toFixed(2);
+  meshEl('mesh-up').value = mesh.up;
+}
+function meshSave() {
+  if (!mesh.name) return;
+  try { localStorage.setItem('lh2.mesh.pose', JSON.stringify({ name: mesh.name, origin: mesh.origin, yaw: mesh.yaw, up: mesh.up })); } catch (_e) { /* storage blocked */ }
+}
+function meshSetPose(pose) { Object.assign(mesh, pose); meshApply(); meshSave(); }
+const meshToModel = p => revTv(meshRoot.worldToLocal(p.clone()));     // three.js world point -> model, Z-up
+
+// Height of the floor: the level with the most upward-facing area in the lower half of the model.
+function meshFindFloor() {
+  const box = new THREE.Box3().setFromObject(meshRoot), h0 = box.min.y, span = box.max.y - h0;
+  const bins = new Float64Array(Math.ceil(span / 0.05) + 1), sum = new Float64Array(bins.length);
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3();
+  for (const m of mesh.meshes) {
+    const pos = m.geometry.attributes.position, ix = m.geometry.index, count = ix ? ix.count : pos.count;
+    const at = (k, v) => v.fromBufferAttribute(pos, ix ? ix.getX(k) : k).applyMatrix4(m.matrixWorld);
+    for (let k = 0; k + 2 < count; k += 3) {
+      at(k, a); at(k + 1, b); at(k + 2, c);
+      n.copy(b).sub(a).cross(c.clone().sub(a));
+      const area = n.length() / 2, y = (a.y + b.y + c.y) / 3;
+      if (area > 0 && n.y / (2 * area) > 0.95 && y < h0 + span / 2) { const i = Math.floor((y - h0) / 0.05); bins[i] += area; sum[i] += area * y; }
+    }
+  }
+  const best = bins.indexOf(Math.max(...bins));
+  return bins[best] > 0 ? sum[best] / bins[best] : h0;
+}
+function meshDefaultPose() {                           // no origin yet: middle of the floor
+  mesh.origin = [0, 0, 0]; mesh.yaw = 0; meshApply();
+  const c = new THREE.Box3().setFromObject(meshRoot).getCenter(new THREE.Vector3());
+  return { origin: [c.x, -c.z, meshFindFloor()], yaw: 0 };
+}
+
+// ── loading
+const meshDb = () => new Promise((ok, no) => {
+  const r = indexedDB.open('lh2-mesh', 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('model');
+  r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
+});
+async function meshStore(mode, run) {
+  const db = await meshDb();
+  try {
+    return await new Promise((ok, no) => {
+      const t = db.transaction('model', mode), r = run(t.objectStore('model'));
+      t.oncomplete = () => ok(r.result); t.onerror = t.onabort = () => no(t.error);
+    });
+  } finally { db.close(); }
+}
+function meshClear() {
+  meshHolder.clear();
+  mesh.meshes.forEach(m => m.geometry.dispose());
+  mesh.mats.forEach(m => { if (m.map) m.map.dispose(); m.dispose(); });
+  Object.assign(mesh, { name: null, meshes: [], mats: [], preset: null });
+}
+async function meshParse(files) {                     // [{name, blob}] -> THREE.Object3D
+  const ext = n => n.split('.').pop().toLowerCase(), find = (...e) => files.find(f => e.includes(ext(f.name)));
+  const main = find('glb', 'gltf', 'obj');
+  if (!main) throw new Error('choose a .glb file, or the .obj together with its .mtl and images');
+  const urls = new Map(files.map(f => [f.name.toLowerCase(), URL.createObjectURL(f.blob)]));
+  const manager = new THREE.LoadingManager();
+  const loaded = new Promise(ok => { manager.onLoad = ok; });
+  manager.setURLModifier(u => urls.get(decodeURIComponent(u).split(/[\\/]/).pop().toLowerCase()) || u);
+  try {
+    if (ext(main.name) !== 'obj') {
+      const gltf = await new GLTFLoader(manager).loadAsync(urls.get(main.name.toLowerCase()));
+      return { name: main.name, object: gltf.scene, preset: gltf.scene.userData.lh2 || null };
+    }
+    const loader = new OBJLoader(), mtl = find('mtl'), image = find('png', 'jpg', 'jpeg', 'webp');
+    if (mtl) {
+      const mats = new MTLLoader(manager).parse(await mtl.blob.text(), '');
+      mats.preload();
+      loader.setMaterials(mats);
+    }
+    const object = loader.parse(await main.blob.text());
+    if (mtl && image) await loaded;                   // the textures, before their blob URLs go
+    else if (image) {
+      const map = await new THREE.TextureLoader().loadAsync(urls.get(image.name.toLowerCase()));
+      object.traverse(o => { if (o.isMesh) o.material = new THREE.MeshBasicMaterial({ map }); });
+    }
+    return { name: main.name, object, preset: null };
+  } finally { urls.forEach(u => URL.revokeObjectURL(u)); }
+}
+async function meshLoad(files, keep) {
+  if (mesh.loading) return;
+  mesh.loading = true;
+  meshStatus('Loading the model…');
+  try {
+    const { name, object, preset } = await meshParse(files);
+    let triangles = 0;
+    const meshes = [], mats = new Map();
+    const convert = m => {                            // a scan has the light in its texture: no shading on top
+      if (!mats.has(m)) {
+        if (m.map) { m.map.colorSpace = THREE.SRGBColorSpace; m.map.anisotropy = renderer.capabilities.getMaxAnisotropy(); }
+        const out = new THREE.MeshBasicMaterial({ map: m.map || null, vertexColors: !!m.vertexColors });
+        out.userData.base = m.map ? new THREE.Color(1, 1, 1) : m.color.clone();
+        mats.set(m, out);
+      }
+      return mats.get(m);
+    };
+    object.traverse(o => {
+      if (!o.isMesh) return;
+      o.material = Array.isArray(o.material) ? o.material.map(convert) : convert(o.material);
+      triangles += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3;
+      meshes.push(o);
+    });
+    if (!meshes.length) throw new Error('no surfaces in this file');
+    meshClear();
+    meshHolder.add(object);
+    Object.assign(mesh, { name, meshes, mats: [...mats.values()], preset });
+    let pose = null;
+    if (!keep) mesh.up = 'y';
+    else try { const p = JSON.parse(localStorage.getItem('lh2.mesh.pose') || 'null'); if (p && p.name === name) pose = p; } catch (_e) { /* storage blocked */ }
+    if (pose) mesh.up = pose.up || 'y';
+    if (!pose && preset && Array.isArray(preset.origin)) pose = { origin: preset.origin.map(Number), yaw: Number(preset.yaw_deg) || 0 };
+    meshSetPose({ up: mesh.up, ...(pose || meshDefaultPose()) });
+    meshLook();
+    const size = new THREE.Box3().setFromObject(meshRoot, true).getSize(new THREE.Vector3());
+    meshStatus(`${name} · ${Math.round(triangles).toLocaleString('en')} triangles · ${size.x.toFixed(1)} × ${size.z.toFixed(1)} × ${size.y.toFixed(1)} m` +
+      (preset && !keep ? ' · origin read from the file' : ''));
+    meshEl('mesh-preset').hidden = !preset;
+    if (!keep) {
+      try { await meshStore('readwrite', s => s.put({ files }, 'current')); }
+      catch (error) { meshStatus(`${name} loaded, but not kept for the next start: ${error.message}`, true); }
+    }
+    if (appMode === 'mesh') meshView('above');
+  } catch (error) {
+    meshStatus(`Could not load the model: ${error.message}`, true);
+  } finally { mesh.loading = false; meshUi(); }
+}
+function meshLook() {                                  // brightness and walls seen from behind
+  const k = +meshEl('mesh-bright').value, side = meshEl('mesh-cut').checked ? THREE.FrontSide : THREE.DoubleSide;
+  mesh.mats.forEach(m => { m.color.copy(m.userData.base).multiplyScalar(k); if (m.side !== side) { m.side = side; m.needsUpdate = true; } });
+  try { localStorage.setItem('lh2.mesh.look', JSON.stringify({ k, cut: meshEl('mesh-cut').checked, bs: meshEl('mesh-bs').checked })); } catch (_e) { /* storage blocked */ }
+}
+try {
+  const l = JSON.parse(localStorage.getItem('lh2.mesh.look') || 'null');
+  if (l) { meshEl('mesh-bright').value = l.k; meshEl('mesh-cut').checked = l.cut; meshEl('mesh-bs').checked = l.bs; }
+} catch (_e) { /* storage blocked */ }
+meshEl('mesh-bright').addEventListener('input', meshLook);
+meshEl('mesh-cut').addEventListener('change', meshLook);
+meshEl('mesh-bs').addEventListener('change', () => { meshLook(); drawBasestations(); });
+meshEl('mesh-load').addEventListener('click', () => meshEl('mesh-file').click());
+meshEl('mesh-file').addEventListener('change', e => {
+  const files = [...e.target.files].map(f => ({ name: f.name, blob: f }));
+  e.target.value = '';
+  if (files.length) meshLoad(files, false);
+});
+container.addEventListener('dragover', e => { if (appMode === 'mesh') e.preventDefault(); });
+container.addEventListener('drop', e => {
+  if (appMode !== 'mesh') return;
+  e.preventDefault();
+  const files = [...e.dataTransfer.files].map(f => ({ name: f.name, blob: f }));
+  if (files.length) meshLoad(files, false);
+});
+meshEl('mesh-remove').addEventListener('click', async () => {
+  if (!confirm('Remove the 3D model and its origin from LightHouse Studio? (the file on disk stays)')) return;
+  meshPickStop(); meshClear();
+  try { localStorage.removeItem('lh2.mesh.pose'); } catch (_e) { /* storage blocked */ }
+  try { await meshStore('readwrite', s => s.delete('current')); meshStatus('No model loaded.'); } catch (error) { meshStatus(error.message, true); }
+  meshUi();
+});
+
+// ── the calibrated stations, from the firmware header
+meshEl('mesh-header').addEventListener('click', () => meshEl('mesh-header-file').click());
+meshEl('mesh-header-file').addEventListener('change', async e => {
+  const file = e.target.files[0]; e.target.value = '';
+  if (!file) return;
+  const text = await file.text(), num = s => s.match(/-?\d+(?:\.\d*)?(?:e[-+]?\d+)?/gi).map(Number);
+  let n = 0;
+  for (const m of text.matchAll(/\[(\d+)\]\s*=\s*\{[^]*?\.origin\s*=\s*\{([^}]*)\}[^]*?\.R\s*=\s*\{\s*\{([^}]*)\}\s*,\s*\{([^}]*)\}\s*,\s*\{([^}]*)\}/g)) {
+    const i = +m[1], o = num(m[2].replace(/f/g, '')), R = [m[3], m[4], m[5]].map(r => num(r.replace(/f/g, '')));
+    if (i > 15 || o.length !== 3 || R.some(r => r.length !== 3)) continue;
+    const a = colsToAngles(R.map(r => r[0]), R.map(r => r[1]));
+    while (bsList.length <= i) bsList.push({ id: uid++, name: `BS${bsList.length}`, x: 0, y: 0, z: 0, tilt: 0, dir: 0, roll: 0 });
+    Object.assign(bsList[i], { x: o[0], y: o[1], z: o[2], tilt: +a.tilt.toFixed(3), dir: +a.dir.toFixed(3), roll: +a.roll.toFixed(3) });
+    n++;
+  }
+  if (n) { renderList(); rebuild(); }
+  meshPickText(n ? `${n} stations read from ${file.name} (also in the Sandbox).` : `No stations found in ${file.name}.`);
+});
+
+// ── picking points on the model: origin, +X, stations
+function meshHit(clientX, clientY) {
+  const r = renderer.domElement.getBoundingClientRect();
+  mouse.set(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+  raycaster.setFromCamera(mouse, camera);
+  return raycaster.intersectObjects(mesh.meshes, false)[0] || null;
+}
+const meshPickText = text => { meshEl('mesh-pick-text').textContent = text; };
+function meshPickStart(kind) {
+  if (!mesh.meshes.length) { meshPickText('Load a model first.'); return; }
+  if (mesh.pick && mesh.pick.kind === kind) { meshPickStop('Cancelled.'); return; }
+  mesh.pick = { kind, i: 0 }; mesh.pairs = [];
+  meshPickAsk(); meshUi();
+}
+function meshPickStop(text = '') {
+  mesh.pick = null; meshCursor.visible = false;
+  meshPickText(text); meshUi();
+}
+function meshPickAsk() {
+  const p = mesh.pick;
+  if (p.kind === 'origin') meshPickText('Click on the floor where the lighthouse origin is (the first calibration point). Drag still moves the view; Esc cancels.');
+  else if (p.kind === 'x') meshPickText('Click on the floor a point on the +X axis, e.g. the 1 m mark: the farther from the origin, the more precise. Esc cancels.');
+  else if (p.i < bsList.length) meshPickText(`Click on ${bsList[p.i].name} in the model (${p.i + 1} of ${bsList.length}). If you cannot see it, press Skip.`);
+  else meshFitStations();
+}
+function meshFitStations() {                           // least squares: turn about the vertical + shift
+  const P = mesh.pairs;
+  if (P.length < 2) { meshPickStop('At least 2 stations are needed: nothing changed.'); return; }
+  const mean = (k, i) => P.reduce((s, p) => s + p[k][i], 0) / P.length;
+  const wc = [0, 1, 2].map(i => mean('world', i)), mc = [0, 1, 2].map(i => mean('model', i));
+  let sin = 0, cos = 0;
+  for (const { world: w, model: m } of P) {
+    const wx = w[0] - wc[0], wy = w[1] - wc[1], mx = m[0] - mc[0], my = m[1] - mc[1];
+    sin += wx * my - wy * mx; cos += wx * mx + wy * my;
+  }
+  const th = Math.atan2(sin, cos), c = Math.cos(th), s = Math.sin(th);
+  const origin = [mc[0] - (c * wc[0] - s * wc[1]), mc[1] - (s * wc[0] + c * wc[1]), mesh.origin[2]];
+  const err = P.map(({ name, world: w, model: m }) =>
+    ({ name, e: Math.hypot(m[0] - origin[0] - (c * w[0] - s * w[1]), m[1] - origin[1] - (s * w[0] + c * w[1])) }));
+  const worst = Math.max(...err.map(e => e.e));
+  const text = err.map(e => `${e.name.split(' ')[0]} ${(100 * e.e).toFixed(0)} cm`).join(' · ');
+  if (worst > 0.5) { meshPickStop(`Nothing changed: the clicked points do not match the calibrated stations (${text}). Right station order? Right header?`); return; }
+  meshSetPose({ origin, yaw: th * 180 / Math.PI });
+  meshPickStop(`Aligned on ${P.length} stations, error ${text}. Height unchanged: it comes from the floor.`);
+}
+function meshPicked(hit) {
+  const m = meshToModel(hit.point), p = mesh.pick;
+  if (p.kind === 'origin') {
+    // the scan is rough: the height is the median of the surface around the click
+    const down = new THREE.Raycaster(), hs = [];
+    for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) {
+      down.set(hit.point.clone().add(new THREE.Vector3(0.08 * i, 0.15, 0.08 * j)), new THREE.Vector3(0, -1, 0));
+      down.far = 0.3;
+      const h = down.intersectObjects(mesh.meshes, false)[0];
+      if (h) hs.push(meshToModel(h.point)[2]);
+    }
+    if (hs.length > 5) m[2] = hs.sort((a, b) => a - b)[hs.length >> 1];
+    meshSetPose({ origin: m });
+    meshPickStop('Origin set. Now press “+X axis” and click a point on the X axis.');
+  } else if (p.kind === 'x') {
+    const dx = m[0] - mesh.origin[0], dy = m[1] - mesh.origin[1], d = Math.hypot(dx, dy);
+    if (d < 0.2) { meshPickText('Too close to the origin: click at least 20 cm away.'); return; }
+    meshSetPose({ yaw: Math.atan2(dy, dx) * 180 / Math.PI });
+    meshPickStop(`+X set on a point ${d.toFixed(2)} m from the origin.`);
+  } else {
+    const bs = bsList[p.i++];
+    mesh.pairs.push({ name: bs.name, world: [bs.x, bs.y, bs.z], model: m });
+    meshPickAsk();
+  }
+}
+['origin', 'x', 'bs'].forEach(k => meshEl('mesh-pick-' + k).addEventListener('click', () => meshPickStart(k)));
+meshEl('mesh-pick-skip').addEventListener('click', () => { if (mesh.pick && mesh.pick.kind === 'bs') { mesh.pick.i++; meshPickAsk(); } });
+meshEl('mesh-floor').addEventListener('click', () => {
+  if (!mesh.meshes.length) return;
+  meshSetPose({ origin: [mesh.origin[0], mesh.origin[1], mesh.origin[2] + meshFindFloor()] });
+  meshPickText('Z = 0 is now the floor of the model.');
+});
+meshEl('mesh-preset').addEventListener('click', () => {
+  if (mesh.preset) meshSetPose({ up: 'y', origin: mesh.preset.origin.map(Number), yaw: Number(mesh.preset.yaw_deg) || 0 });
+});
+['ox', 'oy', 'oz', 'yaw'].forEach(k => meshEl('mesh-' + k).addEventListener('input', () => {
+  const v = ['ox', 'oy', 'oz', 'yaw'].map(id => parseFloat(meshEl('mesh-' + id).value));
+  if (!mesh.name || !v.every(Number.isFinite)) return;
+  const keep = document.activeElement, text = keep && keep.value;
+  meshSetPose({ origin: v.slice(0, 3), yaw: v[3] });
+  if (keep && keep.id === 'mesh-' + k) keep.value = text;                // do not rewrite what is being typed
+}));
+meshEl('mesh-up').addEventListener('change', e => { if (mesh.name) { mesh.up = e.target.value; meshSetPose(meshDefaultPose()); meshView('above'); } });
+// Nudge in room axes: the model moves by that much, the drones stay where they are.
+document.querySelectorAll('[data-mesh-nudge]').forEach(b => b.addEventListener('click', () => {
+  if (!mesh.name) return;
+  const [k, sign] = [b.dataset.meshNudge[0], b.dataset.meshNudge[1] === '+' ? 1 : -1], step = (+meshEl('mesh-step').value || 1) * sign;
+  if (k === 'r') {                                                        // turn about the lighthouse origin
+    meshSetPose({ yaw: mesh.yaw - step / 2 });
+    return;
+  }
+  const d = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] }[k].map(v => v * step / 100), th = mesh.yaw * Math.PI / 180;
+  meshSetPose({ origin: [mesh.origin[0] - (Math.cos(th) * d[0] - Math.sin(th) * d[1]),
+                         mesh.origin[1] - (Math.sin(th) * d[0] + Math.cos(th) * d[1]), mesh.origin[2] - d[2]] });
+}));
+
+// ── moving around: orbit (mouse) or walk (W A S D + drag to look)
+const walk = { on: false, yaw: 0, pitch: 0, keys: new Set(), drag: null, at: 0, go: null };
+const WALK_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight'];
+function walkDir() { return new THREE.Vector3(Math.cos(walk.pitch) * Math.sin(walk.yaw), Math.sin(walk.pitch), -Math.cos(walk.pitch) * Math.cos(walk.yaw)); }
+function setWalk(on) {
+  if (on === walk.on) return;
+  if (on) {
+    const d = camera.getWorldDirection(new THREE.Vector3());
+    walk.yaw = Math.atan2(d.x, -d.z); walk.pitch = Math.asin(Math.max(-1, Math.min(1, d.y)));
+  } else {
+    controls.target.copy(camera.position).addScaledVector(walkDir(), 2);
+    walk.keys.clear(); walk.drag = null;
+  }
+  walk.on = on; walk.go = null; controls.enabled = !on;
+  camera.fov = on ? 65 : 45; camera.updateProjectionMatrix();
+  meshUi();
+}
+function meshView(kind) {
+  const inside = kind === 'inside', box = new THREE.Box3();
+  if (mesh.meshes.length) box.setFromObject(meshRoot, true);
+  else { sandboxPoints().forEach(p => { box.expandByPoint(tv(...p)); box.expandByPoint(tv(p[0], p[1], 0)); }); box.expandByPoint(tv(0, 0, 0)); }
+  const c = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3());
+  setWalk(false);
+  if (inside) {                                        // eyes at 1.65 m, near one end of the room, looking along it
+    const eye = c.clone().setY(1.65);
+    if (size.x >= size.z) eye.x -= 0.3 * size.x; else eye.z += 0.3 * size.z;
+    camera.position.copy(eye);
+    controls.target.copy(c).setY(1.5);
+    camera.lookAt(controls.target);
+    setWalk(true);
+    return;
+  }
+  const dist = Math.max(3, size.length() / (2 * Math.tan(camera.fov * Math.PI / 360)) * 0.62);
+  camera.position.copy(c).addScaledVector(tv(0.15, -0.75, 1).normalize(), dist);
+  controls.target.copy(c); controls.update();
+}
+renderer.domElement.addEventListener('pointerdown', e => {
+  if (!walk.on) return;
+  walk.drag = [e.clientX, e.clientY]; renderer.domElement.setPointerCapture(e.pointerId);
+});
+renderer.domElement.addEventListener('pointermove', e => {
+  if (walk.on && walk.drag) {
+    walk.yaw -= (e.clientX - walk.drag[0]) * 0.0035;   // the scene follows the hand
+    walk.pitch = Math.max(-1.5, Math.min(1.5, walk.pitch + (e.clientY - walk.drag[1]) * 0.0035));
+    walk.drag = [e.clientX, e.clientY];
+  }
+  if (mesh.pick && !e.buttons) mesh.pick.at = [e.clientX, e.clientY];    // the cursor, once per frame
+});
+['pointerup', 'pointercancel'].forEach(t => renderer.domElement.addEventListener(t, () => { walk.drag = null; }));
+renderer.domElement.addEventListener('wheel', e => {
+  if (!walk.on) return;
+  e.preventDefault();
+  walk.go = null; camera.position.addScaledVector(walkDir(), -Math.sign(e.deltaY) * 0.25);
+}, { passive: false });
+let meshDown = null;
+renderer.domElement.addEventListener('pointerdown', e => { meshDown = e.button === 0 ? [e.clientX, e.clientY] : null; });
+renderer.domElement.addEventListener('pointerup', e => {
+  if (appMode !== 'mesh' || !mesh.pick || !meshDown || Math.hypot(e.clientX - meshDown[0], e.clientY - meshDown[1]) > 4) return;
+  const hit = meshHit(e.clientX, e.clientY);
+  if (hit) meshPicked(hit);
+});
+renderer.domElement.addEventListener('dblclick', e => {   // go to the point: standing there, or orbiting around it
+  if (appMode !== 'mesh' || mesh.pick || measuringActive) return;
+  const hit = meshHit(e.clientX, e.clientY);
+  if (!hit) return;
+  if (!walk.on) { controls.target.copy(hit.point); return; }
+  const up = hit.face.normal.clone().transformDirection(hit.object.matrixWorld).y > 0.7;
+  walk.go = up ? hit.point.clone().setY(Math.max(hit.point.y + 0.3, 1.65))
+    : hit.point.clone().addScaledVector(raycaster.ray.direction, -0.8).setY(camera.position.y);
+});
+window.addEventListener('keydown', e => {
+  if (appMode !== 'mesh' || /input|select|textarea/i.test(e.target.tagName) || e.ctrlKey || e.altKey || e.metaKey) return;
+  if (e.key === 'Escape' && mesh.pick) { meshPickStop('Cancelled.'); return; }
+  if (walk.on && WALK_KEYS.includes(e.code)) { walk.keys.add(e.code); walk.go = null; e.preventDefault(); }
+});
+window.addEventListener('keyup', e => walk.keys.delete(e.code));
+window.addEventListener('blur', () => { walk.keys.clear(); walk.drag = null; });
+meshEl('mesh-nav-orbit').addEventListener('click', () => setWalk(false));
+meshEl('mesh-nav-walk').addEventListener('click', () => setWalk(true));
+meshEl('mesh-nav-above').addEventListener('click', () => meshView('above'));
+meshEl('mesh-nav-inside').addEventListener('click', () => meshView('inside'));
+
+// Follow: the camera moves with the drone (one drone: that one; swarm: the selected one).
+let meshFollowAt = null;
+function meshDroneMarkers() {
+  if (fleetMode === 'swarm') return [...swarm.drones.values()].filter(d => d.target);
+  return droneMarker.visible ? [{ id: 'DRONE', quad: { marker: droneMarker } }] : [];
+}
+meshEl('mesh-follow').addEventListener('change', () => { meshFollowAt = null; });
+
+function meshUi() {
+  const has = mesh.meshes.length > 0, kind = mesh.pick && mesh.pick.kind;
+  ['origin', 'x', 'bs'].forEach(k => meshEl('mesh-pick-' + k).classList.toggle('active', kind === k));
+  meshEl('mesh-pick-skip').hidden = kind !== 'bs';
+  meshEl('mesh-remove').disabled = !has;
+  meshEl('mesh-nav-orbit').classList.toggle('on', !walk.on);
+  meshEl('mesh-nav-walk').classList.toggle('on', walk.on);
+  meshEl('mesh-nav-hint').textContent = walk.on ? 'W A S D move · Q / E down / up · Shift fast · drag to look · double click: go there'
+    : 'drag: turn · right drag: shift · wheel: zoom · double click: turn around that point';
+  renderer.domElement.style.cursor = kind ? 'crosshair' : '';
+}
+function meshEnter(on) {                              // from setMode
+  meshRoot.visible = meshHelpers.visible = on;
+  floorGrid.visible = !on;
+  roomObjs.forEach(o => { o.visible = !on; });
+  if (!on) { setWalk(false); meshPickStop(); return; }
+  meshView('above');
+  meshUi();
+}
+
+function updateMesh(now) {                            // every frame
+  const dt = Math.min(0.1, (now - walk.at) / 1000 || 0); walk.at = now;
+  if (appMode !== 'mesh') return;
+  if (walk.on) {
+    const k = walk.keys, f = (a, b) => (k.has(a) || k.has(b) ? 1 : 0);
+    const fwd = f('KeyW', 'ArrowUp') - f('KeyS', 'ArrowDown'), side = f('KeyD', 'ArrowRight') - f('KeyA', 'ArrowLeft'), up = f('KeyE') - f('KeyQ');
+    const v = new THREE.Vector3(Math.sin(walk.yaw) * fwd + Math.cos(walk.yaw) * side, up, -Math.cos(walk.yaw) * fwd + Math.sin(walk.yaw) * side);
+    if (v.lengthSq()) camera.position.addScaledVector(v.normalize(), dt * (f('ShiftLeft', 'ShiftRight') ? 4 : 1.6));
+    if (walk.go) { camera.position.lerp(walk.go, 1 - Math.exp(-6 * dt)); if (camera.position.distanceTo(walk.go) < 0.02) walk.go = null; }
+    camera.lookAt(camera.position.clone().add(walkDir()));
+  }
+  const drones = meshDroneMarkers();
+  if (meshEl('mesh-follow').checked) {
+    const d = drones.find(x => x.id === swarm.selected) || drones[0];
+    if (d) {
+      const p = d.quad.marker.position;
+      if (!meshFollowAt || meshFollowAt.id !== d.id) {
+        if (!walk.on) { camera.position.add(p.clone().sub(controls.target)); controls.target.copy(p); }
+      } else {
+        const step = p.clone().sub(meshFollowAt.p);
+        camera.position.add(step); if (!walk.on) controls.target.add(step);
+      }
+      meshFollowAt = { id: d.id, p: p.clone() };
+    } else meshFollowAt = null;
+  }
+  const a = meshDropGeom.attributes.position.array, n = Math.min(MESH_DROPS, drones.length);
+  for (let i = 0; i < n; i++) { const p = drones[i].quad.marker.position; a.set([p.x, p.y, p.z, p.x, 0, p.z], 6 * i); }
+  meshDropGeom.setDrawRange(0, 2 * n); meshDropGeom.attributes.position.needsUpdate = true;
+  if (mesh.pick && mesh.pick.at) {
+    const hit = meshHit(...mesh.pick.at); mesh.pick.at = null;
+    meshCursor.visible = !!hit;
+    if (hit) meshCursor.position.copy(hit.point);
+  }
+}
+meshUi();
+meshStore('readonly', s => s.get('current')).then(v => { if (v && v.files) meshLoad(v.files, true); }).catch(error => meshStatus(`Saved model not available: ${error.message}`, true));
+
 function onResize() {
   camera.aspect = W() / H(); updateViewOffset();
   renderer.setSize(W(), H()); labelRend.setSize(W(), H());
 }
 window.addEventListener('resize', onResize);
 
-function animate() {
+function animate(now) {
   requestAnimationFrame(animate);
-  controls.update();
+  if (!walk.on) controls.update();
   updateTrail();
   updateDroneAttitude();
+  updateSwarm3d();
+  updateMesh(now || 0);
   const socketConnected = trackingSocket && trackingSocket.readyState === WebSocket.OPEN;
   if ((trackingPolling && relayConnected) || socketConnected) {
-    const status = lastOdomAt && Date.now() - lastOdomAt > 2000
+    const status = trackingPolling && relayUdp && relayUdp.error ? relayUdp.error
+      : lastOdomAt && Date.now() - lastOdomAt > 2000
       ? `Telemetry stalled · ${odometryCount} ODOMETRY`
-      : lastOdomAt ? `ODOMETRY live · ${odometryCount}` : 'Connected · waiting for ODOMETRY';
+      : lastOdomAt ? `ODOMETRY live · ${odometryCount}`
+      : trackingPolling && relayUdp ? `Listening on UDP ${relayUdp.listen} · waiting for ODOMETRY` : 'Connected · waiting for ODOMETRY';
     if (trackingStatus.textContent !== status) trackingStatus.textContent = status;
   }
   renderer.render(scene, camera);
@@ -4664,17 +5503,23 @@ function setMode(mode) {
     clearCoverageOverlay();
     covClear3d();
     showSection('calib');
-  } else if (panelEl.dataset.sec === 'calib') {
+  } else if (mode === 'mesh') {
+    deselectBs();
+    clearCoverageOverlay();
+    covClear3d();
+    showSection('mesh');
+  } else if (['calib', 'mesh'].includes(panelEl.dataset.sec)) {
     showSection('bs');
   }
-  const odometry = mode === 'sandbox' && !!lastOdomPos;
+  const odometry = mode !== 'calib' && !!lastOdomPos && fleetMode !== 'swarm';
   droneMarker.visible = droneLabel.visible = odometry;
-  droneTrailLine.visible = mode === 'sandbox';
+  droneTrailLine.visible = mode !== 'calib';
   renderVis();
   if (mode === 'sandbox' && covData) covDraw();
   rebuild();  // sandbox stations are drawn only in the sandbox
   calDraw3d();
-  fitView(mode === 'calib' ? calibPoints() : sandboxPoints());
+  meshEnter(mode === 'mesh');
+  if (mode !== 'mesh') fitView(mode === 'calib' ? calibPoints() : sandboxPoints());
   calUpdateLive(calStatus && calStatus.live);
   calRender();
 }

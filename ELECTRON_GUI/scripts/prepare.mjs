@@ -13,14 +13,17 @@ const REPO = path.resolve(ROOT, '..');
 const APP = path.join(ROOT, 'app');
 const THREE = path.join(ROOT, 'node_modules', 'three');
 const CDN = 'https://cdn.jsdelivr.net/npm/three@0.160.0/';
-// three.js files the editor imports (each of them only imports 'three' itself).
+// three.js files the editor imports (they only import 'three' itself, or the file in THREE_INDIRECT).
 const THREE_FILES = [
   'build/three.module.js',
   'examples/jsm/controls/OrbitControls.js',
   'examples/jsm/controls/TransformControls.js',
   'examples/jsm/renderers/CSS2DRenderer.js',
   'examples/jsm/loaders/OBJLoader.js',
+  'examples/jsm/loaders/MTLLoader.js',
+  'examples/jsm/loaders/GLTFLoader.js',
 ];
+const THREE_INDIRECT = ['examples/jsm/utils/BufferGeometryUtils.js'];  // imported by GLTFLoader
 const MODEL = 'docs/valve-index-lighthousebasestation-gen2';
 
 function copy(from, to) {
@@ -45,7 +48,7 @@ if (extra.length) throw new Error(`the editor imports three.js files not vendore
 
 fs.mkdirSync(APP, { recursive: true });
 fs.writeFileSync(path.join(APP, 'bs_pose_editor.html'), html);
-for (const file of THREE_FILES) copy(path.join(THREE, file), path.join(APP, 'vendor', 'three', file));
+for (const file of [...THREE_FILES, ...THREE_INDIRECT]) copy(path.join(THREE, file), path.join(APP, 'vendor', 'three', file));
 for (const sub of ['source/lh_basestation_valve_gen2.obj', 'textures/lh_basestation_valve_gen2.png']) {
   copy(path.join(REPO, MODEL, sub), path.join(APP, MODEL, sub));
 }

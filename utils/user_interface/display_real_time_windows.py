@@ -335,6 +335,7 @@ class BridgeState:
         self.vis_history = []       # (time, valid_mask, ages_ms, n_bs) of the last VIS_WINDOW_S, for the editor
         self.target_host = ""
         self.target_port = 14550
+        self.listen_port = 14550    # PC port the drone's packets arrive on (the editor's "PC port")
 
     def set_target(self, host, port):
         with self.lock:
@@ -344,6 +345,14 @@ class BridgeState:
     def get_target(self):
         with self.lock:
             return self.target_host, self.target_port
+
+    def set_listen_port(self, port):
+        with self.lock:
+            self.listen_port = port
+
+    def get_listen_port(self):
+        with self.lock:
+            return self.listen_port
 
     def publish(self, message):
         with self.lock:
@@ -2733,6 +2742,19 @@ class GcsEncoder:
 
 
 def udp_receiver(state, capture, ootx, fc, listen_host, listen_port, track=None):
+    """Listen on the PC's UDP port the editor asks for (state.listen_port, set by /api/odometry?listen=),
+    rebinding when it changes; a port in use is retried every 2 s."""
+    state.set_listen_port(listen_port)
+    while True:
+        port = state.get_listen_port()
+        if not _udp_session(state, capture, ootx, fc, listen_host, port, track):
+            deadline = time.monotonic() + 2.0
+            while time.monotonic() < deadline and state.get_listen_port() == port:
+                time.sleep(0.1)
+
+
+def _udp_session(state, capture, ootx, fc, listen_host, listen_port, track=None):
+    """Receive on one port until the editor picks another one. False if the port could not be opened."""
     parser = mavlink2.MAVLink(None)
     parser.robust_parsing = True
     encoder = GcsEncoder()
@@ -2750,14 +2772,21 @@ def udp_receiver(state, capture, ootx, fc, listen_host, listen_port, track=None)
         try:
             udp.bind((listen_host, listen_port))
         except OSError as error:
-            capture.udp_error = f"UDP port {listen_port} is in use by another program (close avvia.bat or the other GCS): {error}"
-            print(capture.udp_error, flush=True)
-            return
+            message = f"UDP port {listen_port} is in use by another program (close avvia.bat or the other GCS): {error}"
+            if capture.udp_error != message:
+                print(message, flush=True)
+            capture.udp_error = message
+            return False
+        capture.udp_error = None
         udp.settimeout(0.1)
         fc.attach(udp, encoder)
-        print(f"MAVLink UDP in ascolto su {listen_host}:{listen_port}")
+        print(f"MAVLink UDP in ascolto su {listen_host}:{listen_port}", flush=True)
 
         while True:
+            if state.get_listen_port() != listen_port:
+                fc.attach(None, encoder)
+                print(f"Porta UDP {listen_port} chiusa, passo alla {state.get_listen_port()}", flush=True)
+                return True
             now = time.monotonic()
             if now >= next_heartbeat:
                 # Heartbeat to the configured target AND to every address that has sent us data,
@@ -2849,7 +2878,200 @@ def udp_receiver(state, capture, ootx, fc, listen_host, listen_port, track=None)
                     )
 
 
-def make_handler(state, capture, ootx, fc, mission, track, logtimer):
+class SwarmClient:
+    """Swarm mode: every drone of a Skybrush Server INDOOR (2.53.2_INDOOR, extension lh2_indoor),
+    polled with the X-LH2-STATE message over ONE TCP connection that stays open (the server's "tcp"
+    extension, port = server port + 1, 5001 by default; newline-delimited JSON, as Skybrush Live's
+    own link). The HTTP API (/api/v1/) is not used: each of its requests is a client that connects
+    and disconnects, 10 times a second. The connection is closed when the editor stops asking.
+
+    The drones talk to the Skybrush Server, not to this bridge: the server keeps each drone's
+    lighthouse ODOMETRY and TUNNEL (from its Pico, component 191) and the flight controller's
+    LOCAL_POSITION_NED / ATTITUDE / EKF_STATUS_REPORT. Positions are turned into room
+    coordinates here, with the same +X heading as the single-drone link (WORLD_HEADING)."""
+
+    POLL_S = 0.1           # 10 Hz
+    STALE_S = 2.0          # server silent for longer: disconnected
+    EKF_NEED = 0x0001 | 0x0008
+    EKF_CONST_POS = 0x0080
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.wake = threading.Event()
+        self.url = None
+        self.error = None
+        self.ok_at = 0.0
+        self.asked_at = 0.0
+        self.drones = {}       # uav id -> {"data": dict, "vis": BridgeState, "an_count": int}
+        self.io_lock = threading.Lock()   # one request at a time on the connection
+        self.sock = None
+        self.sock_addr = None
+        self.rx = b""
+        self.next_id = 0
+        threading.Thread(target=self._run, daemon=True).start()
+
+    @staticmethod
+    def api_url(server):
+        """'192.168.1.251', 'host:5000' or 'tcp://host:5000' -> 'tcp://host:5001': the server's base
+        port (5000, as in Skybrush Live) + 1 is its TCP channel."""
+        server = (server or "").strip().rstrip("/")
+        if not server:
+            return None
+        if "://" not in server:
+            server = "tcp://" + server
+        parts = urlsplit(server)
+        if not parts.hostname:
+            raise ValueError("server address missing")
+        return f"tcp://{parts.hostname}:{(parts.port or 5000) + 1}"
+
+    def set_server(self, server):
+        url = self.api_url(server)
+        with self.lock:
+            self.asked_at = time.monotonic()
+            if url != self.url:
+                self.url, self.error, self.ok_at, self.drones = url, None, 0.0, {}
+                self.wake.set()
+
+    def _close(self):
+        if self.sock is not None:
+            try:
+                self.sock.close()
+            except OSError:
+                pass
+        self.sock, self.sock_addr, self.rx = None, None, b""
+
+    def _request(self, url, body, timeout=2.0):
+        """Sends one Flockwave message on the open connection (opened if needed) and returns the
+        body of its reply. Other messages the server pushes meanwhile (UAV-INF ...) are skipped."""
+        parts = urlsplit(url)
+        address = (parts.hostname, parts.port)
+        with self.io_lock:
+            try:
+                if self.sock is None or self.sock_addr != address:
+                    self._close()
+                    self.sock = socket.create_connection(address, timeout=timeout)
+                    self.sock_addr = address
+                self.next_id += 1
+                msg_id = f"lh2studio-{self.next_id}"
+                message = {"$fw.version": "1.0", "id": msg_id, "body": body}
+                self.sock.settimeout(timeout)
+                self.sock.sendall(json.dumps(message).encode("utf-8") + b"\n")
+                deadline = time.monotonic() + timeout
+                while True:
+                    while b"\n" in self.rx:
+                        line, self.rx = self.rx.split(b"\n", 1)
+                        if not line.strip():
+                            continue
+                        reply = json.loads(line)
+                        if reply.get("refs") == msg_id:     # the Flockwave reply names its request
+                            return reply.get("body", {})
+                    if time.monotonic() > deadline:
+                        raise TimeoutError("no reply")
+                    chunk = self.sock.recv(65536)
+                    if not chunk:
+                        raise ConnectionError("the server closed the connection")
+                    self.rx += chunk
+                    if len(self.rx) > 8 * 1024 * 1024:
+                        raise ConnectionError("reply too long")
+            except Exception:
+                self._close()
+                raise
+
+    def _run(self):
+        while True:
+            self.wake.wait(self.POLL_S)
+            self.wake.clear()
+            with self.lock:
+                url = self.url
+                idle = time.monotonic() - self.asked_at > 10.0   # the editor stopped asking
+            if not url or idle:
+                if self.sock is not None:          # nobody watching: close the connection
+                    with self.io_lock:
+                        self._close()
+                continue
+            try:
+                body = self._request(url, {"type": "X-LH2-STATE"})
+                if body.get("type") == "ACK-NAK" or "uavs" not in body:  # unknown message: not the INDOOR server
+                    raise RuntimeError(body.get("reason") or "the server does not know X-LH2-STATE: "
+                                       "start the Skybrush Server INDOOR with the lh2_indoor extension")
+                drones = {uav_id: self._convert(uav_id, data) for uav_id, data in body["uavs"].items()}
+                with self.lock:
+                    if url == self.url:
+                        self.drones, self.ok_at, self.error = drones, time.monotonic(), None
+            except Exception as error:
+                with self.lock:
+                    if url == self.url:
+                        self.error = f"Skybrush Server {url}: {error}"
+                time.sleep(1.0)
+
+    def _convert(self, uav_id, data):
+        """One drone of X-LH2-STATE -> room coordinates and the editor's fields."""
+        old = (self.drones.get(uav_id) or {}).get("_keep") or {"vis": BridgeState(), "an_count": 0}
+        out = {"id": uav_id, "sysid": data.get("sysid"), "connected": bool(data.get("connected")),
+               "armed": data.get("armed"), "mode": data.get("mode"), "voltage": data.get("voltage"),
+               "battery": data.get("battery"), "errors": data.get("errors") or [], "light": data.get("light"),
+               "show": data.get("show"), "pos": None, "ekf_pos": None, "roll": None, "pitch": None,
+               "ekf_ok": None, "ekf_err": None, "vis": None, "stations": None}
+        odo = data.get("odometry")
+        if odo and odo.get("frame") == 20 and None not in (odo.get("x"), odo.get("y"), odo.get("z")):
+            north, east = float(odo["x"]), float(odo["y"])
+            pos = {"x": north * WORLD_HEADING[0] + east * WORLD_HEADING[1],
+                   "y": north * WORLD_HEADING[1] - east * WORLD_HEADING[0],
+                   "z": -float(odo["z"]), "age": odo.get("age"), "count": odo.get("count")}
+            q = odo.get("q") or []
+            if len(q) == 4 and q[0] is not None and q[3] is not None and (q[0] or q[3]):
+                yaw_ned = 2.0 * math.atan2(float(q[3]), float(q[0]))
+                heading = math.atan2(WORLD_HEADING[1], WORLD_HEADING[0])
+                pos["yaw"] = _wrap_deg(math.degrees(heading - yaw_ned))
+            out["pos"] = pos
+        local = data.get("local")
+        if local and None not in (local.get("x"), local.get("y"), local.get("z")):
+            x, y, z = ned_to_world(float(local["x"]), float(local["y"]), float(local["z"]))
+            out["ekf_pos"] = {"x": x, "y": y, "z": z, "age": local.get("age")}
+            if out["pos"]:
+                p = out["pos"]
+                out["ekf_err"] = math.hypot(p["x"] - x, p["y"] - y)
+        att = data.get("attitude")
+        if att and (att.get("age") or 99) < 3:
+            out["roll"], out["pitch"] = att.get("roll"), att.get("pitch")
+        ekf = data.get("ekf")
+        if ekf and (ekf.get("age") or 99) < 5:
+            flags = int(ekf.get("flags") or 0)
+            out["ekf_ok"] = (flags & self.EKF_NEED) == self.EKF_NEED and not flags & self.EKF_CONST_POS
+        an = (data.get("tunnel") or {}).get("AN")
+        vis = old["vis"]
+        if an and lh2cap is not None and an.get("count") != old["an_count"] and (an.get("age") or 99) < 1.0:
+            snap = lh2cap.parse_lh2_tunnel(bytes.fromhex(an.get("hex") or ""))
+            if snap:
+                vis.set_visibility(snap["valid_mask"], snap.get("n_bs", 2), snap.get("ages_ms"))
+        out["vis"] = vis.visibility_snapshot()
+        out["stations"] = vis.stations_seeing()
+        out["_keep"] = {"vis": vis, "an_count": an.get("count") if an else old["an_count"]}
+        return out
+
+    def snapshot(self):
+        with self.lock:
+            drones = [{k: v for k, v in d.items() if k != "_keep"} for d in self.drones.values()]
+            live = self.url is not None and time.monotonic() - self.ok_at < self.STALE_S
+            return {"server": self.url, "connected": live, "error": None if live else self.error,
+                    "drones": sorted(drones, key=lambda d: str(d["id"]))}
+
+    def identify(self, uav_id, seconds=3.0):
+        """Flashes the drone's show LED white (X-ESC-LED of the esc_telemetry extension)."""
+        with self.lock:
+            url = self.url
+        if not url:
+            raise ValueError("not connected to a Skybrush Server")
+        body = self._request(url, {"type": "X-ESC-LED", "ids": [uav_id], "color": [255, 255, 255],
+                                   "duration": int(seconds * 1000), "effect": "blinking"})
+        if body.get("type") == "ACK-NAK":
+            raise RuntimeError("the server has no esc_telemetry extension (X-ESC-LED)")
+        if (body.get("error") or {}).get(uav_id):
+            raise RuntimeError(body["error"][uav_id])
+        return body
+
+
+def make_handler(state, capture, ootx, fc, mission, track, logtimer, swarm=None):
     class Handler(BaseHTTPRequestHandler):
         def _cors_headers(self):
             self.send_header("Access-Control-Allow-Origin", "*")
@@ -2972,6 +3194,17 @@ def make_handler(state, capture, ootx, fc, mission, track, logtimer):
             if request.path.startswith("/api/lh2/"):
                 self._lh2(request)
                 return
+            if request.path in ("/api/swarm", "/api/swarm/identify"):
+                query = parse_qs(request.query)
+                try:
+                    swarm.set_server(query.get("server", [""])[0])
+                    if request.path == "/api/swarm/identify":
+                        self._json(swarm.identify(query.get("id", [""])[0]))
+                    else:
+                        self._json(swarm.snapshot())
+                except (ValueError, OSError, RuntimeError) as error:
+                    self._json({"error": str(error)}, 400)
+                return
             if request.path.startswith("/api/fc/mission/"):
                 action = request.path[len("/api/fc/mission/"):]
                 try:
@@ -3050,14 +3283,18 @@ def make_handler(state, capture, ootx, fc, mission, track, logtimer):
             host = query.get("host", [""])[0].strip()
             try:
                 port = int(query.get("port", ["14550"])[0])
-                if not 1 <= port <= 65535:
+                listen = query.get("listen", [""])[0].strip()
+                listen = int(listen) if listen else None
+                if not 1 <= port <= 65535 or (listen is not None and not 1 <= listen <= 65535):
                     raise ValueError
             except ValueError:
                 self.send_error(400, "Invalid UDP port")
                 return
 
             state.set_target(host, port)
-            self._json(dict(state.snapshot(), vis=state.visibility_snapshot(), fc=fc.snapshot(), mission=mission.snapshot(), track=track.status(),
+            if listen is not None:
+                state.set_listen_port(listen)
+            self._json(dict(state.snapshot(), udp={"listen": state.get_listen_port(), "error": capture.udp_error}, vis=state.visibility_snapshot(), fc=fc.snapshot(), mission=mission.snapshot(), track=track.status(),
                             logtimer=logtimer.snapshot()))
 
         def log_message(self, _format, *_args):
@@ -3116,7 +3353,9 @@ def main():
     )
     receiver.start()
 
-    server = ThreadingHTTPServer(("127.0.0.1", args.http_port), make_handler(state, capture, ootx, fc, mission, track, logtimer))
+    swarm = SwarmClient()
+    server = ThreadingHTTPServer(("127.0.0.1", args.http_port),
+                                 make_handler(state, capture, ootx, fc, mission, track, logtimer, swarm))
     print(f"HTTP API: http://127.0.0.1:{args.http_port}/api/odometry")
     print(f"Calibration sessions: {RUNS_DIR}")
     print(f"Flight tracks: {TRACKS_DIR}")
