@@ -29,6 +29,10 @@ except ImportError as _error:  # numpy missing or capture_lh2.py not found
     lh2cap = None
     print(f"LH2 calibration capture disabled: {_error}")
 
+if _HERE not in sys.path:   # the embedded Python of the desktop app does not add the script's folder
+    sys.path.insert(0, _HERE)
+from quest_server import MAX_FILE as QUEST_MAX_FILE, QuestServer
+
 STEP_NAMES = ("origin", "x_axis", "sweep")
 CALIB_DIR = os.path.dirname(os.path.abspath(lh2cap.__file__)) if lh2cap else os.path.join(_HERE, "..", "calibration")
 # Sessions live next to the calibration scripts, unless LH2_RUNS_DIR says otherwise (the desktop
@@ -3071,7 +3075,7 @@ class SwarmClient:
         return body
 
 
-def make_handler(state, capture, ootx, fc, mission, track, logtimer, swarm=None):
+def make_handler(state, capture, ootx, fc, mission, track, logtimer, swarm=None, quest=None):
     class Handler(BaseHTTPRequestHandler):
         def _cors_headers(self):
             self.send_header("Access-Control-Allow-Origin", "*")
@@ -3187,12 +3191,43 @@ def make_handler(state, capture, ootx, fc, mission, track, logtimer, swarm=None)
                     return
                 self._lh2(request, self.rfile.read(length) if length else None)
                 return
+            if request.path.startswith("/api/quest/"):
+                self._quest(request)
+                return
             self.do_GET()
+
+        def _quest(self, request):
+            """Meta Quest link (quest_server.py): start / stop / status, and what the headset shows."""
+            action = request.path[len("/api/quest/"):]
+            length = int(self.headers.get("Content-Length") or 0)
+            if length > QUEST_MAX_FILE:
+                self.send_error(413)
+                return
+            body = self.rfile.read(length) if length else b""
+            try:
+                if action == "start":
+                    quest.start()
+                elif action == "stop":
+                    quest.stop()
+                elif action == "scene":
+                    quest.set_scene(json.loads(body))
+                elif action == "file":
+                    query = parse_qs(request.query)
+                    quest.put_file(query.get("name", [""])[0], query.get("rev", [""])[0], body)
+                elif action != "status":
+                    self.send_error(404)
+                    return
+                self._json(quest.status())
+            except (ValueError, OSError) as error:
+                self._json(dict(quest.status(), error=str(error)), 400)
 
         def do_GET(self):
             request = urlsplit(self.path)
             if request.path.startswith("/api/lh2/"):
                 self._lh2(request)
+                return
+            if request.path == "/api/quest/status":
+                self._quest(request)
                 return
             if request.path in ("/api/swarm", "/api/swarm/identify"):
                 query = parse_qs(request.query)
@@ -3354,8 +3389,9 @@ def main():
     receiver.start()
 
     swarm = SwarmClient()
+    quest = QuestServer(state, fc, swarm, os.path.join(DATA_DIR, "quest"))
     server = ThreadingHTTPServer(("127.0.0.1", args.http_port),
-                                 make_handler(state, capture, ootx, fc, mission, track, logtimer, swarm))
+                                 make_handler(state, capture, ootx, fc, mission, track, logtimer, swarm, quest))
     print(f"HTTP API: http://127.0.0.1:{args.http_port}/api/odometry")
     print(f"Calibration sessions: {RUNS_DIR}")
     print(f"Flight tracks: {TRACKS_DIR}")

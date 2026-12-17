@@ -617,6 +617,12 @@ body:not([data-fleet="swarm"]) #swarm-card { display: none; }
       </div>
       <div class="row"><button id="mesh-preset" type="button" hidden style="flex:1;" title="The origin saved inside the file">Back to the origin in the file</button></div>
     </div>
+    <div class="bs-card">
+      <div class="grp-lbl" style="display:block;">META QUEST · VR</div>
+      <div class="row"><button id="quest-toggle" type="button" style="flex:1;" title="The room and the live drones in the headset, over the Wi-Fi">🥽 Start the Quest link</button></div>
+      <div id="quest-url" style="font:600 15px ui-monospace,Consolas,monospace;color:#8adcf0;user-select:all;overflow-wrap:anywhere;"></div>
+      <div id="quest-status" class="hint">Headset on the same Wi-Fi as this PC: it opens the address in its browser and you walk in this room.</div>
+    </div>
     <div class="hint">The drones are those of the Drone tab (one drone or swarm): connect there, then come back.</div>
   </div>
   <div class="sec" id="sec-fov">
@@ -4521,8 +4527,7 @@ function meshFitStations() {                           // least squares: turn ab
 }
 function meshPicked(hit) {
   const m = meshToModel(hit.point), p = mesh.pick;
-  if (p.kind === 'origin') {
-    // the scan is rough: the height is the median of the surface around the click
+  const level = () => {                                // the scan is rough: the median height of the surface around the click
     const down = new THREE.Raycaster(), hs = [];
     for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) {
       down.set(hit.point.clone().add(new THREE.Vector3(0.08 * i, 0.15, 0.08 * j)), new THREE.Vector3(0, -1, 0));
@@ -4530,7 +4535,10 @@ function meshPicked(hit) {
       const h = down.intersectObjects(mesh.meshes, false)[0];
       if (h) hs.push(meshToModel(h.point)[2]);
     }
-    if (hs.length > 5) m[2] = hs.sort((a, b) => a - b)[hs.length >> 1];
+    return hs.length > 5 ? hs.sort((a, b) => a - b)[hs.length >> 1] : m[2];
+  };
+  if (p.kind === 'origin') {
+    m[2] = level();
     meshSetPose({ origin: m });
     meshPickStop('Origin set. Now press “+X axis” and click a point on the X axis.');
   } else if (p.kind === 'x') {
@@ -4855,6 +4863,139 @@ DARK_INPUTS.forEach(id => meshEl(id).addEventListener('input', () => {
   try { localStorage.setItem('lh2.mesh.dark', JSON.stringify(Object.fromEntries(DARK_INPUTS.map(k => { const e = meshEl(k); return [k, e.type === 'checkbox' ? e.checked : e.value]; })))); } catch (_e) { /* storage blocked */ }
 }));
 meshEl('mesh-nav-dark').addEventListener('click', () => meshEl('mesh-dark').click());
+
+// ── Meta Quest: the bridge serves a VR page to the headset (quest_server.py + quest_vr.html). This page sends it
+// the room (once per model), three.js and the settings; the bridge adds the drones by itself.
+const quest = { on: false, busy: false, sent: '', roomKey: null, timer: null };
+function questApi(path, body) {
+  const url = new URL('/api/quest/' + path, new URL(document.getElementById('relay-url').value.trim()));
+  return fetch(url, { method: body === undefined && path === 'status' ? 'GET' : 'POST', body, cache: 'no-store' }).then(async r => {
+    if (r.status === 404) throw new Error('this bridge has no Quest link: update it');
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error || r.statusText);
+    return data;
+  });
+}
+async function questPack() {                           // model + station -> [length][JSON][arrays and JPEG textures]
+  const chunks = [], info = { meshes: [], materials: [] }, mats = new Map();
+  let at = 0;
+  const put = view => {
+    const ref = [at, view.byteLength], pad = (4 - view.byteLength % 4) % 4;
+    chunks.push(view, new Uint8Array(pad)); at += view.byteLength + pad;
+    return ref;
+  };
+  const material = async m => {
+    if (mats.has(m)) return mats.get(m);
+    const image = m.map && m.map.image, base = m.userData.base || m.color, out = { color: base.toArray(), vertexColors: !!m.vertexColors };
+    if (image) {
+      const k = Math.min(1, 4096 / Math.max(image.width, image.height)), c = document.createElement('canvas');
+      c.width = Math.round(image.width * k); c.height = Math.round(image.height * k);
+      c.getContext('2d').drawImage(image, 0, 0, c.width, c.height);
+      const blob = await new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.9));
+      out.map = put(new Uint8Array(await blob.arrayBuffer())); out.flipY = m.map.flipY;
+    }
+    info.materials.push(out);
+    mats.set(m, info.materials.length - 1);
+    return info.materials.length - 1;
+  };
+  const add = async (kind, o, matrix) => {
+    const g = o.geometry, entry = { kind }, n = g.attributes.position.count, v = new THREE.Vector3();
+    const normals = new THREE.Matrix3().getNormalMatrix(matrix);
+    for (const [name, size] of [['position', 3], ['normal', 3], ['uv', 2], ['color', 3]]) {
+      const a = g.attributes[name];
+      if (!a) continue;
+      const out = new Float32Array(n * size);
+      for (let i = 0; i < n; i++) {
+        if (size === 2) { out[2 * i] = a.getX(i); out[2 * i + 1] = a.getY(i); continue; }
+        v.fromBufferAttribute(a, i);
+        if (name === 'position') v.applyMatrix4(matrix); else if (name === 'normal') v.applyMatrix3(normals).normalize();
+        v.toArray(out, 3 * i);
+      }
+      entry[name] = put(out);
+    }
+    const ix = g.index, all = Uint32Array.from({ length: ix ? ix.count : n }, (_, i) => (ix ? ix.getX(i) : i));
+    const list = Array.isArray(o.material) ? o.material : [o.material];
+    const groups = Array.isArray(o.material) && g.groups.length ? g.groups : [{ start: 0, count: all.length, materialIndex: 0 }];
+    for (const r of groups) {
+      const m = list[r.materialIndex || 0];
+      info.meshes.push({ ...entry, index: put(all.slice(r.start, Math.min(all.length, r.start + r.count))), material: await material(m.userData.lit || m) });
+    }
+  };
+  meshRoot.updateMatrixWorld(true);
+  const toRoom = meshRoot.matrixWorld.clone().invert();   // the origin is sent apart: moving it does not resend the model
+  for (const o of mesh.meshes) await add('room', o, toRoom.clone().multiply(o.matrixWorld));
+  if (bsModel) {
+    const model = bsModel.clone(); model.updateMatrixWorld(true);
+    const parts = []; model.traverse(o => { if (o.isMesh) parts.push(o); });
+    for (const o of parts) await add('station', o, o.matrixWorld);
+  }
+  let json = new TextEncoder().encode(JSON.stringify(info));
+  const padded = new Uint8Array(json.length + (4 - json.length % 4) % 4).fill(32); padded.set(json); json = padded;
+  return new Blob([new Uint32Array([json.length]), json, ...chunks]);
+}
+function questScene() {
+  const val = id => meshEl(id).value, on = id => meshEl(id).checked, swarmOn = fleetMode === 'swarm';
+  return {
+    fleet: fleetMode, server: swarmOn && swarm.polling ? swarmEl('swarm-server').value.trim() : null,
+    colors: Object.fromEntries([...swarm.drones.values()].map(d => [d.id, d.color])),
+    pose: { position: meshRoot.position.toArray(), yaw: meshRoot.rotation.y },
+    bright: +val('mesh-bright'), cut: on('mesh-cut'), trail: +trailSecondsEl.value || 60,
+    stations: on('mesh-bs') ? bsList.map((b, i) => {
+      const { col0, col1, col2 } = bsCols(b);
+      return { name: b.name, color: '#' + PALETTE[i % PALETTE.length].toString(16).padStart(6, '0'), matrix: bsBasis(col0, col1, col2).setPosition(tv(b.x, b.y, b.z)).toArray() };
+    }) : [],
+    dark: { on: on('mesh-dark'), power: +val('dark-power'), room: +val('dark-room'), mode: val('dark-color-mode'), color: val('dark-color'), shadows: on('dark-shadows') },
+  };
+}
+function questShow(s) {
+  const box = meshEl('quest-status'), off = 'Headset on the same Wi-Fi as this PC: it opens the address in its browser and you walk in this room.';
+  meshEl('quest-toggle').textContent = quest.on ? 'Stop the Quest link' : '🥽 Start the Quest link';
+  meshEl('quest-toggle').classList.toggle('active', quest.on);
+  meshEl('quest-url').textContent = quest.on && s ? s.urls[0] || 'this PC has no network address' : '';
+  box.classList.remove('bad');
+  if (!quest.on || !s) { box.textContent = off; return; }
+  const h = s.headsets.map(x => `${x.vr ? 'in VR' : 'page open'} · ${x.fps ?? '—'} fps${x.note ? ' · ' + x.note : ''}`);
+  box.textContent = (h.length ? h.join(' | ') : 'Waiting for the headset: open this address in its browser, accept the certificate warning (Advanced → Proceed), press Enter VR. Then point at the lighthouse origin on the floor, hold the trigger, drag towards +X and let go.')
+    + (s.urls.length > 1 && !h.length ? ` Other addresses of this PC: ${s.urls.slice(1).join(' , ')}` : '');
+}
+async function questSync() {                           // twice a second while the link is on
+  if (!quest.on || quest.busy) return;
+  quest.busy = true;
+  try {
+    let s = await questApi('status');
+    if (!s.running) { quest.on = false; throw new Error('the Quest link stopped'); }
+    if (!s.files['three.module.js']) {
+      const r = await fetch(import.meta.resolve('three'));
+      if (!r.ok) throw new Error('three.js not available');
+      await questApi(`file?name=three.module.js&rev=${THREE.REVISION}`, await r.blob());
+    }
+    const key = [mesh.name || 'none', mesh.up, mesh.meshes.length ? mesh.meshes[0].uuid : '', bsModel ? 1 : 0].join('|');
+    if (!mesh.loading && (key !== quest.roomKey || !s.files['room.bin'])) {
+      meshEl('quest-status').textContent = 'Preparing the room for the headset…';
+      s = await questApi(`file?name=room.bin&rev=${Date.now()}`, await questPack());
+      quest.roomKey = key;
+    }
+    const scene = JSON.stringify(questScene());
+    if (scene !== quest.sent || !s.scene_rev) { s = await questApi('scene', scene); quest.sent = scene; }
+    questShow(s);
+  } catch (error) {
+    questShow(null);
+    meshEl('quest-status').textContent = `Quest link: ${error.message}`; meshEl('quest-status').classList.add('bad');
+  } finally { quest.busy = false; }
+}
+function questRun(on) {
+  quest.on = on; quest.sent = ''; quest.roomKey = null;
+  clearInterval(quest.timer); quest.timer = on ? setInterval(questSync, 500) : null;
+  questShow(null);
+}
+meshEl('quest-toggle').addEventListener('click', async () => {
+  const b = meshEl('quest-toggle'); b.disabled = true;
+  try {
+    if (quest.on) { questRun(false); await questApi('stop', ''); }
+    else { meshEl('quest-status').textContent = 'Starting…'; const s = await questApi('start', ''); questRun(true); questShow(s); questSync(); }
+  } catch (error) { meshEl('quest-status').textContent = `Quest link: ${error.message}`; meshEl('quest-status').classList.add('bad'); } finally { b.disabled = false; }
+});
+if (DESKTOP_BRIDGE) questApi('status').then(s => { if (s.running) questRun(true); }).catch(() => {});   // the page was reloaded
 
 meshUi();
 meshStore('readonly', s => s.get('current')).then(v => { if (v && v.files) meshLoad(v.files, true); }).catch(error => meshStatus(`Saved model not available: ${error.message}`, true));

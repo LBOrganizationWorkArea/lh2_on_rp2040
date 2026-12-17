@@ -1,0 +1,645 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LightHouse Studio · Quest</title>
+<!-- VR page for the Meta Quest browser, served by quest_server.py. It shows what LightHouse Studio sends:
+     the 3D room (room.bin), the scene settings and the live drones (server-sent events). Read only. -->
+<style>
+html, body { margin: 0; height: 100%; background: #0b0c0f; color: #ddd; font: 18px system-ui, sans-serif; overflow: hidden; }
+canvas { position: fixed; inset: 0; touch-action: none; }
+#ui[hidden] { display: none; }
+#ui { position: fixed; left: 50%; bottom: 6vh; transform: translateX(-50%); text-align: center; background: rgba(16, 18, 22, .88);
+      border: 1px solid #39424f; border-radius: 14px; padding: 18px 26px; max-width: 80vw; }
+#vr { font-size: 28px; padding: 14px 34px; border-radius: 10px; border: 1px solid #4f8fca; background: #2f5f8a; color: #fff; cursor: pointer; }
+#vr:disabled { background: #2a2a2a; border-color: #444; color: #888; }
+#status { margin-top: 10px; color: #9fb0c0; min-height: 1.3em; }
+</style>
+<script type="importmap">{ "imports": { "three": "./three.module.js" } }</script></head>
+<body><div id="ui"><button id="vr" disabled>Enter VR</button><div id="status">Connecting…</div></div>
+<script type="module">
+import * as THREE from 'three';
+
+const $ = id => document.getElementById(id), D2R = Math.PI / 180;
+const tv = (x, y, z) => new THREE.Vector3(x, z, -y);      // room (Z up) -> three.js (Y up)
+let problem = '';                                         // shown here and on the PC
+const note = text => { problem = text; $('status').textContent = text; };
+addEventListener('error', e => note(`Error: ${e.message}`));
+addEventListener('unhandledrejection', e => note(`Error: ${(e.reason && e.reason.message) || e.reason}`));
+
+// ── scene. `world` is the lighthouse frame; `rig` is the person (the headset moves inside it). Walking with the
+// sticks moves the rig. In the real room the rig is computed instead, so that the model covers the real walls and floor.
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.setSize(innerWidth, innerHeight);
+renderer.xr.enabled = true;
+renderer.xr.setReferenceSpaceType('local-floor');
+renderer.xr.setFoveation(1);
+renderer.shadowMap.enabled = true;
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene(), world = new THREE.Group(), rig = new THREE.Group();
+const BG = new THREE.Color(0x181818), BG_DARK = new THREE.Color(0x020203);
+scene.background = BG; scene.add(world, rig);
+const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.05, 100);
+camera.position.set(0, 1.65, 0); camera.rotation.order = 'YXZ'; rig.add(camera);
+const ambient = new THREE.AmbientLight(0xffffff, 1.4), key = new THREE.DirectionalLight(0xffffff, 1.6);
+key.position.set(2, 4, 3); scene.add(ambient, key);
+addEventListener('resize', () => { if (renderer.xr.isPresenting) return; camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+
+// What LightHouse Studio says; the buttons of the controllers may change `look` until the PC changes it again.
+let cfg = {};
+const look = { dark: false, info: true, shadows: true };
+let shadowsTooSlow = false;
+// Where the person is: 'align' = placing the axes, 'real' = walking in the real room, 'free' = sticks.
+let mode = 'free', passthrough = false, hasPassthrough = false;
+// In a mixed-reality session an empty pixel shows the cameras, whatever the background color is: to be in the
+// model only, the view is closed by a box around the head.
+const sky = new THREE.Mesh(new THREE.BoxGeometry(60, 60, 60), new THREE.MeshBasicMaterial({ color: 0x181818, side: THREE.BackSide, depthWrite: false, toneMapped: false }));
+sky.renderOrder = -100; sky.frustumCulled = false; sky.visible = false; scene.add(sky);
+
+// ── the room: geometry and textures packed by the editor (questPack)
+const room = new THREE.Group(), axes = new THREE.Group(), stations = new THREE.Group();
+world.add(room, axes, stations);
+const roomMats = [];                                      // { day, dark }
+let roomMeshes = [], stationParts = [], roomRev = null, roomBox = null, loading = false;
+for (const [v, c] of [[[1, 0, 0], 0xff4040], [[0, 1, 0], 0x40ff40], [[0, 0, 1], 0x4090ff]]) axes.add(new THREE.ArrowHelper(tv(...v), new THREE.Vector3(0, 0.005, 0), 0.4, c, 0.08, 0.04));
+axes.traverse(o => { if (o.material) { o.material.depthTest = false; o.material.toneMapped = false; o.renderOrder = 9; } });
+const farX = new THREE.Line(new THREE.BufferGeometry().setFromPoints([tv(0, 0, 0.005), tv(4, 0, 0.005)]), new THREE.LineBasicMaterial({ color: 0xff4040, depthTest: false, toneMapped: false }));
+farX.renderOrder = 9; farX.visible = false; axes.add(farX);   // a long +X while placing: easier to lay along the real one
+const emptyFloor = new THREE.GridHelper(20, 20, 0x555555, 0x333333); world.add(emptyFloor);
+
+async function loadRoom(rev) {
+  if (loading) return;
+  loading = true;
+  try {
+    const r = await fetch('./room.bin', { cache: 'no-store' });
+    if (!r.ok) throw new Error(`room model: HTTP ${r.status}`);
+    const total = +r.headers.get('Content-Length') || 0, parts = [], reader = r.body.getReader();
+    for (let got = 0; ;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      parts.push(value); got += value.length;
+      $('status').textContent = `Loading the room… ${total ? Math.round(100 * got / total) + '%' : ''}`;
+    }
+    const data = await new Blob(parts).arrayBuffer();
+    const jsonLength = new DataView(data).getUint32(0, true), start = 4 + jsonLength;
+    const info = JSON.parse(new TextDecoder().decode(new Uint8Array(data, 4, jsonLength)));
+    const bytes = ([at, length]) => new Uint8Array(data, start + at, length);
+    const floats = ref => new Float32Array(data, start + ref[0], ref[1] / 4);
+    const mats = [];
+    for (const m of info.materials) {
+      let map = null;
+      if (m.map) {
+        const bitmap = await createImageBitmap(new Blob([bytes(m.map)], { type: 'image/jpeg' }), { imageOrientation: m.flipY ? 'flipY' : 'none' });
+        map = new THREE.Texture(bitmap);
+        map.flipY = false; map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 4;
+        map.wrapS = map.wrapT = THREE.RepeatWrapping; map.needsUpdate = true;
+      }
+      const common = { map, color: new THREE.Color(...m.color), vertexColors: !!m.vertexColors };
+      mats.push({ base: common.color, day: new THREE.MeshBasicMaterial(common), dark: new THREE.MeshLambertMaterial({ ...common, shadowSide: THREE.DoubleSide }) });
+    }
+    room.clear(); stationParts = []; roomMeshes = [];
+    roomMats.splice(0).forEach(m => { if (m.day.map) m.day.map.dispose(); m.day.dispose(); m.dark.dispose(); });
+    for (const g of info.meshes) {
+      const geometry = new THREE.BufferGeometry();
+      for (const [name, size] of [['position', 3], ['normal', 3], ['uv', 2], ['color', 3]]) if (g[name]) geometry.setAttribute(name, new THREE.BufferAttribute(floats(g[name]), size));
+      geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(data, start + g.index[0], g.index[1] / 4), 1));
+      if (g.kind === 'station') { stationParts.push(new THREE.Mesh(geometry, mats[g.material].dark)); continue; }
+      const mesh = new THREE.Mesh(geometry, mats[g.material].day);
+      mesh.userData.mat = mats[g.material]; mesh.castShadow = mesh.receiveShadow = true;
+      room.add(mesh); roomMeshes.push(mesh);
+      if (!roomMats.includes(mats[g.material])) roomMats.push(mats[g.material]);
+    }
+    roomRev = rev;
+    applyScene();
+    roomBox = roomMeshes.length ? new THREE.Box3().setFromObject(room, true) : null;
+    if (mode === 'free') goStart();
+    $('status').textContent = '';
+  } catch (error) { note(`Could not load the room: ${error.message}`); } finally { loading = false; }
+  if (cfg.room_rev && cfg.room_rev !== rev) loadRoom(cfg.room_rev);
+}
+
+const labelOf = (text, color) => {                        // text that always faces the viewer and keeps its size
+  const c = document.createElement('canvas'), g = c.getContext('2d'); c.width = 512; c.height = 96;
+  const map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace;
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map, transparent: true, depthTest: false, toneMapped: false }));
+  s.renderOrder = 10; s.center.set(0.5, 0);
+  s.userData.write = t => {
+    if (s.userData.text === t) return;
+    s.userData.text = t;
+    g.clearRect(0, 0, 512, 96); g.font = '600 56px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.lineWidth = 10; g.strokeStyle = 'rgba(0,0,0,.85)'; g.strokeText(t, 256, 48); g.fillStyle = color; g.fillText(t, 256, 48);
+    map.needsUpdate = true;
+  };
+  s.userData.write(text);
+  return s;
+};
+for (const [t, c, v] of [['X', '#ff6060', [0.5, 0, 0]], ['Y', '#60ff60', [0, 0.5, 0]]]) { const l = labelOf(t, c); l.userData.size = 0.06; l.position.copy(tv(...v)); axes.add(l); }
+const drop = o => o.traverse(x => { if (x.isSprite) { x.material.map.dispose(); x.material.dispose(); } });
+
+let stationsKey = '';
+function applyScene() {                                   // everything that only changes with a message or a button
+  const dark = look.dark;
+  if (cfg.pose) { room.position.fromArray(cfg.pose.position); room.rotation.y = cfg.pose.yaw; room.updateMatrixWorld(true); }
+  const side = cfg.cut === false ? THREE.DoubleSide : THREE.FrontSide;
+  for (const m of roomMats) {
+    m.day.color.copy(m.base).multiplyScalar(cfg.bright || 1);
+    for (const x of [m.day, m.dark]) if (x.side !== side) { x.side = side; x.needsUpdate = true; }
+  }
+  roomMeshes.forEach(m => { m.material = dark ? m.userData.mat.dark : m.userData.mat.day; });
+  emptyFloor.visible = !roomMeshes.length;
+  scene.background = dark ? BG_DARK : BG; sky.material.color.copy(scene.background);
+  const tune = mode === 'align' && align.step === 'tune', see = passthrough || (mode === 'align' && hasPassthrough);
+  for (const m of roomMats) for (const x of [m.day, m.dark]) if (x.transparent !== (tune && see)) { x.transparent = tune && see; x.opacity = x.transparent ? 0.4 : 1; x.needsUpdate = true; }
+  room.visible = !see || tune; sky.visible = hasPassthrough && !see; emptyFloor.visible = emptyFloor.visible && !see;
+  fleet.visible = stations.visible = mode !== 'align' || tune;
+  renderer.toneMapping = dark ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
+  key.visible = !dark;
+  if (!dark) { ambient.color.set(0xffffff); ambient.intensity = 1.4; }
+  lights.forEach(l => { l.light.shadow.needsUpdate = true; });
+  axes.visible = look.info || mode === 'align'; farX.visible = mode === 'align';
+  const want = JSON.stringify([cfg.stations, stationParts.length, look.info]);
+  if (want !== stationsKey) {
+    stationsKey = want;
+    drop(stations); stations.clear();
+    for (const s of cfg.stations || []) {
+      const holder = new THREE.Group(); holder.matrixAutoUpdate = false; holder.matrix.fromArray(s.matrix);
+      if (stationParts.length) stationParts.forEach(p => holder.add(p.clone()));
+      else holder.add(new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1), new THREE.MeshLambertMaterial({ color: 0x444444 })));
+      stations.add(holder);
+      if (look.info) { const l = labelOf(s.name, s.color); l.position.setFromMatrixPosition(holder.matrix).y -= 0.3; l.userData.size = 0.05; stations.add(l); }
+    }
+  }
+}
+
+// ── drones
+const drones = new Map(), fleet = new THREE.Group(); world.add(fleet);
+const TRAIL = 2000;
+const dotTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 32; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.beginPath(); g.arc(16, 16, 14, 0, 7); g.fill(); return new THREE.CanvasTexture(c); })();
+const glowTex = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d'), r = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(0.12, 'rgba(255,255,255,.55)'); r.addColorStop(0.4, 'rgba(255,255,255,.12)'); r.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = r; g.fillRect(0, 0, 128, 128); return new THREE.CanvasTexture(c);
+})();
+
+// Same quadcopter as the editor (X frame, ~30 cm), but the frame is one mesh: fewer draw calls per eye.
+function frameGeometry(color) {
+  const parts = [], add = (g, c, x = 0, y = 0, z = 0, rx = 0, rz = 0) => {
+    g = g.toNonIndexed(); g.rotateX(rx); g.rotateZ(rz); g.translate(x, y, z); parts.push([g, new THREE.Color(c)]);
+  };
+  add(new THREE.BoxGeometry(0.11, 0.07, 0.035), color);
+  for (const a of [45, -45]) add(new THREE.BoxGeometry(0.22, 0.014, 0.01), color, 0, 0, 0, 0, a * D2R);
+  for (const a of [45, -45, 135, -135]) add(new THREE.CylinderGeometry(0.015, 0.015, 0.025, 12), 0x8a8f99, 0.11 * Math.cos(a * D2R), 0.11 * Math.sin(a * D2R), 0.01, Math.PI / 2);
+  add(new THREE.ConeGeometry(0.018, 0.045, 12), 0xff3b30, 0.075, 0, 0, 0, -Math.PI / 2);            // the nose
+  add(new THREE.BoxGeometry(0.045, 0.045, 0.004), 0x1f7a44, 0, 0, 0.021);                           // the sensor board
+  const n = parts.reduce((s, [g]) => s + g.attributes.position.count, 0), out = new THREE.BufferGeometry();
+  const pos = new Float32Array(3 * n), nor = new Float32Array(3 * n), col = new Float32Array(3 * n);
+  let at = 0;
+  for (const [g, c] of parts) {
+    pos.set(g.attributes.position.array, 3 * at); nor.set(g.attributes.normal.array, 3 * at);
+    for (let i = 0; i < g.attributes.position.count; i++) c.toArray(col, 3 * (at + i));
+    at += g.attributes.position.count;
+  }
+  out.setAttribute('position', new THREE.BufferAttribute(pos, 3)); out.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); out.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  return out;
+}
+const bodyLit = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.2 });
+const bodyDark = new THREE.MeshBasicMaterial({ vertexColors: true, color: 0x4d4d4d });             // the lamp would burn it white
+const propGeo = new THREE.CircleGeometry(0.065, 24);
+const propMats = [0xff6a3d, 0x6fb5ee].map(color => new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false }));
+
+function makeDrone(id) {
+  const color = (cfg.colors && cfg.colors[id]) || '#ffb347', rgb = new THREE.Color(color);
+  const marker = new THREE.Group(); marker.rotation.x = -Math.PI / 2;
+  const body = new THREE.Mesh(frameGeometry(id === 'DRONE' ? 0x2b2f36 : rgb.clone().multiplyScalar(0.55)), bodyLit);
+  marker.add(body);
+  const props = [45, -45, 135, -135].map((a, i) => {
+    const p = new THREE.Mesh(propGeo, propMats[Math.abs(a) < 90 ? 0 : 1]); p.position.set(0.11 * Math.cos(a * D2R), 0.11 * Math.sin(a * D2R), 0.028); body.add(p);
+    const bar = new THREE.Mesh(new THREE.PlaneGeometry(0.12, 0.008), propMats[Math.abs(a) < 90 ? 0 : 1]); p.add(bar); p.userData.dir = i % 3 ? -1 : 1;
+    return p;
+  });
+  const led = new THREE.Mesh(new THREE.SphereGeometry(0.02, 12, 8), new THREE.MeshBasicMaterial({ color: 0x000000 })); led.position.z = -0.035; body.add(led);
+  const label = labelOf(id, color); label.userData.size = 0.06;
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(TRAIL * 3), 3).setUsage(THREE.DynamicDrawUsage));
+  geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(TRAIL * 4), 4).setUsage(THREE.DynamicDrawUsage));
+  geometry.setDrawRange(0, 0);
+  const trail = new THREE.Points(geometry, new THREE.PointsMaterial({ size: 0.03, map: dotTex, vertexColors: true, transparent: true, alphaTest: 0.02, depthWrite: false }));
+  trail.frustumCulled = false;
+  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, -1, 0)]), new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.4 }));
+  fleet.add(marker, label, trail, line);
+  return { id, rgb, marker, body, props, led, label, trail, line, dots: [], data: null, count: undefined, from: null, to: null, at: 0, step: 0.05, seen: 0, ledSeen: false };
+}
+function removeDrone(d) {
+  fleet.remove(d.marker, d.label, d.trail, d.line); drop(d.label); d.trail.geometry.dispose(); d.trail.material.dispose(); d.body.geometry.dispose(); drones.delete(d.id);
+}
+function onDrones(list) {
+  const now = performance.now();
+  for (const x of list) {
+    let d = drones.get(x.id);
+    if (!d) drones.set(x.id, d = makeDrone(x.id));
+    d.data = x; d.seen = now;
+    if (x.light && x.light[0] + x.light[1] + x.light[2] > 0) d.ledSeen = true;
+    if (x.n === d.count && d.to) continue;
+    d.count = x.n;
+    const p = tv(...x.p);
+    if (!d.to || d.to.distanceTo(p) > 2) { d.from = p.clone(); d.marker.position.copy(p); }
+    else {                                                // glide to the new position in the time until the next one
+      d.from = d.marker.position.clone();
+      d.step += 0.2 * (Math.min(0.3, Math.max(0.02, (now - d.at) / 1000)) - d.step);
+    }
+    d.to = p; d.at = now;
+    if (x.age == null || x.age < 1) { d.dots.push({ p, t: now }); if (d.dots.length > TRAIL) d.dots.shift(); }
+  }
+  const here = new Set(list.map(x => x.id));
+  for (const d of [...drones.values()]) if (!here.has(d.id)) removeDrone(d);
+}
+function trailDots(d, now) {
+  const keep = (cfg.trail || 60) * 1000, pos = d.trail.geometry.attributes.position, col = d.trail.geometry.attributes.color;
+  while (d.dots.length && now - d.dots[0].t > keep) d.dots.shift();
+  d.dots.forEach((t, i) => { t.p.toArray(pos.array, 3 * i); d.rgb.toArray(col.array, 4 * i); col.array[4 * i + 3] = 0.9 - 0.75 * (now - t.t) / keep; });
+  d.trail.geometry.setDrawRange(0, d.dots.length); pos.needsUpdate = col.needsUpdate = true;
+}
+
+// ── dark room: every drone is a point light with a glow (as in the editor, with fewer lights and shadows)
+const lights = [], LIGHTS = 8, SHADOWS = 2, NIGHT = new THREE.Color(0x9fb4ff), want = new THREE.Color(), bounce = new THREE.Color();
+function addLight() {
+  const light = new THREE.PointLight(0xffffff, 0, 0, 2), s = light.shadow;
+  s.mapSize.set(512, 512); s.camera.near = 0.05; s.camera.far = 30; s.bias = -0.004; s.normalBias = 0.03; s.radius = 2; s.autoUpdate = false;
+  const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false }));
+  glow.scale.setScalar(0.7); world.add(light, glow);
+  lights.push({ light, glow, id: null, color: new THREE.Color(0, 0, 0), at: new THREE.Vector3(1e9, 0, 0) });
+}
+function colorOf(d) {
+  const c = cfg.dark || {}, L = d.data && d.data.light;
+  if (c.mode === 'pick' || !L) return want.set(c.color || '#ffe2b8');
+  if (c.mode === 'led' && d.ledSeen) return want.setRGB(L[0] / 255, L[1] / 255, L[2] / 255, THREE.SRGBColorSpace);
+  return want.copy(d.rgb);
+}
+let shadowTurn = 0;
+function updateLights() {
+  if (!look.dark) { lights.forEach(l => { l.light.visible = l.glow.visible = false; l.id = null; }); return; }
+  const c = cfg.dark || {}, list = [...drones.values()].filter(d => d.to).slice(0, LIGHTS);
+  const power = (c.power || 6) * Math.sqrt(2 / Math.max(2, list.length)), shadows = c.shadows !== false && !shadowsTooSlow;
+  while (lights.length < list.length) { const n = Math.max(2, lights.length * 2); while (lights.length < n) addLight(); }
+  bounce.setRGB(0, 0, 0);
+  shadowTurn++;
+  lights.forEach((l, i) => {
+    const d = list[i], cast = shadows && i < SHADOWS;
+    l.light.visible = true;
+    if (l.light.castShadow !== cast) { l.light.castShadow = cast; l.light.shadow.needsUpdate = true; }
+    l.glow.visible = !!d;
+    if (!d) { l.id = null; l.light.intensity = 0; return; }
+    colorOf(d);
+    if (l.id !== d.id) { l.id = d.id; l.color.copy(want); } else l.color.lerp(want, 0.35);
+    l.light.position.copy(d.marker.position); l.light.position.y -= 0.05; l.glow.position.copy(l.light.position);
+    l.light.color.copy(l.color); l.light.intensity = power;
+    l.glow.material.color.copy(l.color).multiplyScalar(Math.min(2, 0.6 + power / 12));
+    // One shadow per frame, in turn: each one draws the room six times.
+    if (shadowTurn % SHADOWS === i % SHADOWS && l.light.position.distanceToSquared(l.at) > 1e-4) { l.at.copy(l.light.position); l.light.shadow.needsUpdate = true; }
+    bounce.add(l.color);
+  });
+  ambient.color.copy(NIGHT).multiplyScalar((c.room ?? 0.08) * 3).add(bounce.multiplyScalar(power * 0.03)); ambient.intensity = 1;
+}
+
+// ── the person: position in the room, sticks, teleport
+const head = new THREE.Vector3(), headDir = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
+function readHead() {
+  rig.updateMatrixWorld(true);                            // in VR three.js keeps `camera` on the head, relative to the rig
+  head.setFromMatrixPosition(camera.matrixWorld); headDir.set(0, 0, -1).transformDirection(camera.matrixWorld);
+}
+function turn(angle) {                                    // about the head, not about the middle of the play area
+  readHead();
+  rig.position.sub(head).applyAxisAngle(UP, angle).add(head); rig.rotation.y += angle;
+}
+let startPending = false;
+function goStart() {                                      // near one end of the room, looking along it
+  const t = { x: 0, z: 2.5, yaw: 0 };
+  if (roomBox) {
+    const c = roomBox.getCenter(new THREE.Vector3()), s = roomBox.getSize(new THREE.Vector3());
+    if (s.x >= s.z) Object.assign(t, { x: c.x - 0.3 * s.x, z: c.z, yaw: -Math.PI / 2 }); else Object.assign(t, { x: c.x, z: c.z + 0.3 * s.z, yaw: 0 });
+  }
+  if (!renderer.xr.isPresenting) camera.rotation.set(0, 0, 0);
+  readHead();
+  turn(t.yaw - Math.atan2(-headDir.x, -headDir.z));
+  readHead();
+  rig.position.x += t.x - head.x; rig.position.z += t.z - head.z; rig.position.y = 0;
+}
+const ring = new THREE.Mesh(new THREE.RingGeometry(0.16, 0.22, 32).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x6fd0ff, transparent: true, opacity: 0.9, depthTest: false, toneMapped: false }));
+ring.renderOrder = 9; ring.visible = false; scene.add(ring);
+const arcGeo = new THREE.BufferGeometry(); arcGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(31 * 3), 3));
+const arc = new THREE.Line(arcGeo, new THREE.LineBasicMaterial({ color: 0x6fd0ff, toneMapped: false })); arc.frustumCulled = false; arc.visible = false; scene.add(arc);
+
+function aimTeleport(hand) {                              // a thrown arc from the controller to the floor (Z = 0)
+  const p = new THREE.Vector3().setFromMatrixPosition(hand.matrixWorld), v = new THREE.Vector3(0, 0, -1).transformDirection(hand.matrixWorld).multiplyScalar(6);
+  const a = arcGeo.attributes.position, g = 9.8, root = v.y * v.y + 2 * g * Math.max(0, p.y);
+  const t = (v.y + Math.sqrt(root)) / g;
+  for (let i = 0; i <= 30; i++) { const s = t * i / 30; a.setXYZ(i, p.x + v.x * s, p.y + v.y * s - g * s * s / 2, p.z + v.z * s); }
+  a.needsUpdate = true;
+  ring.position.set(a.getX(30), 0.01, a.getZ(30)); ring.visible = arc.visible = true;
+}
+
+// Controllers: a small handle with a pointer; the left one carries a panel.
+const hands = [0, 1].map(i => {
+  const ray = renderer.xr.getController(i), grip = renderer.xr.getControllerGrip(i);
+  grip.add(new THREE.Mesh(new THREE.CapsuleGeometry(0.014, 0.07, 4, 10).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x56606e, toneMapped: false })));
+  rig.add(ray, grip);
+  const h = { ray, grip, source: null, was: [] };
+  ray.addEventListener('connected', e => { h.source = e.data; if (e.data.handedness === 'left') grip.add(panel); });
+  ray.addEventListener('disconnected', () => { h.source = null; });
+  return h;
+});
+const panelCanvas = document.createElement('canvas'); panelCanvas.width = 640; panelCanvas.height = 600;
+const panelMap = new THREE.CanvasTexture(panelCanvas); panelMap.colorSpace = THREE.SRGBColorSpace;
+const panel = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.225), new THREE.MeshBasicMaterial({ map: panelMap, transparent: true, toneMapped: false, side: THREE.DoubleSide }));
+panel.position.set(0, 0.12, -0.04); panel.rotation.x = -0.6;
+let panelText = '', linkAt = 0, fps = 0;
+function drawPanel() {
+  const live = performance.now() - linkAt < 3000, n = drones.size;
+  const lines = [[live ? `${n} drone${n === 1 ? '' : 's'} live` : 'PC not reachable', live ? '#7fe3a0' : '#ff7b6b'], [`${Math.round(fps)} fps${shadowsTooSlow && look.dark ? ' · shadows off (too slow)' : ''}`, '#8fa3b8']];
+  for (const d of drones.values()) if (lines.length < 5 && d.data) lines.push([`${d.id}  ${d.data.p.map(v => v.toFixed(2)).join('  ')}${d.data.age > 1 ? '  (old)' : ''}`, '#' + d.rgb.getHexString()]);
+  const help = mode === 'align' ? align.step === 'tune' ? ['Left stick: move', 'Right stick: turn · up / down: height', 'A: done    B: cancel'] : ['B: skip, walk with the sticks']
+    : [...(mode === 'real' ? ['Walk: the model is on the real room'] : ['Sticks: walk, turn, height · Trigger: teleport']),
+       'A: dark room    B: labels and trails', `${hasPassthrough ? 'X: see the real room    ' : ''}Y: hide this`,
+       'Left stick click: correct the axes', `Right stick click: ${mode === 'real' ? 'walk with the sticks' : 'back to the real room'}`];
+  if (alignText && mode !== 'free') { lines.length = Math.min(lines.length, 1); for (const t of alignText.split('\n')) lines.push([t, '#ffe040']); }
+  const all = JSON.stringify([lines, help]);
+  if (all === panelText) return;
+  panelText = all;
+  const g = panelCanvas.getContext('2d');
+  g.clearRect(0, 0, 640, 600); g.fillStyle = 'rgba(14,17,22,.92)'; g.beginPath(); g.roundRect(0, 0, 640, 600, 28); g.fill();
+  g.textBaseline = 'top'; let y = 24;
+  const write = (t, font, c, step) => {                 // wrapped
+    g.font = font; g.fillStyle = c;
+    let line = '';
+    for (const word of t.split(' ')) { if (line && g.measureText(`${line} ${word}`).width > 580) { g.fillText(line, 30, y); y += step; line = word; } else line += (line ? ' ' : '') + word; }
+    g.fillText(line, 30, y); y += step;
+  };
+  for (const [t, c] of lines) write(t, c === '#ffe040' ? '30px system-ui, sans-serif' : '600 32px system-ui, sans-serif', c, 38);
+  y += 12;
+  for (const t of help) write(t, '27px system-ui, sans-serif', '#d7dee6', 36);
+  panelMap.needsUpdate = true;
+}
+const press = { A() { look.dark = !look.dark; applyScene(); }, B() { look.info = !look.info; applyScene(); }, 
+  X() { if (hasPassthrough) { passthrough = !passthrough; applyScene(); } }, Y() { panel.visible = !panel.visible; },
+  L() { passthrough = false; setMode('align', mode === 'real' ? 'tune' : 'point'); },   // correct the axes, or place them
+  R() {                                                   // real room <-> sticks
+    passthrough = false;
+    if (mode === 'real') { alignText = ''; setMode('free'); goStart(); } else setMode(anchor ? 'real' : 'align');
+  } };
+let snapReady = true, aiming = null;
+// ── the real room: the person puts the lighthouse axes on the floor. Point at the origin, hold the trigger, drag
+// towards +X, let go; then the sticks correct it while the model is seen through over the real room. The axes are
+// those of `world`, so placing them means moving the rig. A spatial anchor of the headset then holds the place,
+// also against recentering and the next time.
+const saved = { get(k) { try { return JSON.parse(localStorage.getItem('lh2.quest.' + k)); } catch (_e) { return null; } }, set(k, v) { try { localStorage.setItem('lh2.quest.' + k, JSON.stringify(v)); } catch (_e) { /* storage blocked */ } } };
+let align = null, alignText = '', anchor = null, wantAnchor = false;
+// Origin (its y is the height of the floor) and direction of +X, in the headset's own space: not moved by the rig.
+const place = { o: new THREE.Vector3(), phi: 0 };
+function applyPlace() {
+  rig.rotation.y = -place.phi; rig.position.copy(place.o).negate().applyAxisAngle(UP, -place.phi);
+}
+function placeFromRig() { place.phi = -rig.rotation.y; place.o.copy(rig.position).negate().applyAxisAngle(UP, place.phi); }
+
+function setMode(m, step = 'point') {                     // step of 'align': point (aim), drag (trigger held), tune (sticks)
+  mode = m;
+  if (m === 'align') { align = { step, aim: null, hand: null }; placeFromRig(); if (step === 'point') { place.o.y = 0; applyPlace(); } alignSay(); }
+  else align = null;
+  applyScene();
+}
+function alignSay() {
+  alignText = align.step === 'tune' ? 'Check: the model must lie on the real room.\nSticks: correct it. A: done.\nWrong place? Point at the origin and do it again.'
+    : 'Point at the lighthouse origin on the floor.\nHold the trigger, drag towards +X, let go.';
+}
+function floorAim(h) {                                    // where the controller points on the floor, in the headset's space
+  const p = new THREE.Vector3().setFromMatrixPosition(h.ray.matrix), d = new THREE.Vector3(0, 0, -1).transformDirection(h.ray.matrix);
+  if (d.y > -0.05) return null;
+  const k = (place.o.y - p.y) / d.y;
+  return k > 0 && k < 12 ? { at: p.addScaledVector(d, k), heading: Math.atan2(-d.z, d.x) } : null;
+}
+function alignHand(h, pressed, edgeA, dt) {               // every frame, for each controller
+  const right = h.source.handedness === 'right', x = h.source.gamepad.axes[2] || 0, y = h.source.gamepad.axes[3] || 0;
+  if (pressed && align.step !== 'drag') {                 // the origin
+    const a = floorAim(h);
+    if (a) {
+      if (align.step === 'tune' || !align.aim) align.aim = a.at.clone();
+      place.o.copy(align.aim); align.step = 'drag'; align.hand = h; align.drag = a.at.clone(); alignSay(); applyScene();
+    }
+  } else if (align.step === 'drag' && align.hand === h) {
+    if (!pressed) { align.step = 'tune'; align.hand = null; alignSay(); applyScene(); return; }
+    const a = floorAim(h);
+    if (a) {                                              // the direction, once the drag is long enough to give one
+      align.drag.lerp(a.at, 0.25);
+      const dx = align.drag.x - place.o.x, dz = align.drag.z - place.o.z;
+      if (Math.hypot(dx, dz) > 0.15) place.phi = Math.atan2(-dz, dx);
+    }
+  } else if (align.step === 'point' && right) {           // before the trigger the axes follow the pointer
+    const a = floorAim(h);
+    if (a) { if (!align.aim || align.aim.distanceTo(a.at) > 0.5) align.aim = a.at.clone(); else align.aim.lerp(a.at, 0.25); place.o.copy(align.aim); place.phi = a.heading; }
+  } else if (align.step === 'tune') {                     // slow near the centre of the stick: a few mm at a time
+    const soft = v => (Math.abs(v) < 0.12 ? 0 : v * Math.abs(v));
+    if (right) {
+      if (Math.abs(x) >= Math.abs(y)) place.phi -= soft(x) * 8 * D2R * dt; else place.o.y -= soft(y) * 0.1 * dt;
+    } else {
+      const f = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion).setY(0).normalize();
+      place.o.addScaledVector(f, -soft(y) * 0.25 * dt).addScaledVector(new THREE.Vector3(-f.z, 0, f.x), soft(x) * 0.25 * dt);
+    }
+    if (edgeA && right) { alignDone(); return; }
+  }
+  applyPlace();
+}
+function alignDone() {
+  if (anchor) { if (anchor.delete) anchor.delete(); anchor = null; }
+  wantAnchor = true; passthrough = false; alignText = ''; note2 = 'axes placed';
+  setMode('real');
+}
+let note2 = '';                                           // last alignment, shown on the PC
+function followAnchor(frame, space) {                     // every frame
+  if (wantAnchor && frame.createAnchor) {
+    wantAnchor = false;
+    const q = new THREE.Quaternion().setFromAxisAngle(UP, place.phi), o = place.o;
+    frame.createAnchor(new XRRigidTransform({ x: o.x, y: o.y, z: o.z }, { x: q.x, y: q.y, z: q.z, w: q.w }), space).then(async a => {
+      anchor = a;
+      if (a.requestPersistentHandle) {
+        const old = saved.get('axes'), id = await a.requestPersistentHandle();
+        saved.set('axes', id);
+        if (old && old !== id) { try { await renderer.xr.getSession().deletePersistentAnchor(old); } catch (_e) { /* already gone */ } }
+      }
+    }).catch(error => { note2 += ` · not kept (${error.message})`; });
+  }
+  if (mode !== 'real' || !anchor) return;
+  const pose = frame.getPose(anchor.anchorSpace, space);
+  if (!pose) return;
+  const M = new THREE.Matrix4().fromArray(pose.transform.matrix), x = new THREE.Vector3().setFromMatrixColumn(M, 0);
+  const o = new THREE.Vector3().setFromMatrixPosition(M), dphi = Math.atan2(-x.z, x.x) - place.phi, turnBy = Math.atan2(Math.sin(dphi), Math.cos(dphi));
+  const k = o.distanceTo(place.o) > 0.1 || Math.abs(turnBy) > 0.05 ? 1 : 0.1;     // small corrections smoothly, a recentering at once
+  place.o.lerp(o, k); place.phi += k * turnBy;
+  applyPlace();
+}
+async function startInRoom(session) {                     // the saved anchor, or the alignment
+  const old = saved.get('axes');
+  if (old && session.restorePersistentAnchor) {
+    try {
+      anchor = await session.restorePersistentAnchor(old);
+      alignText = 'Axes where you left them.\nLeft stick click: correct them.'; note2 = 'axes of the last time';
+      return setMode('real');
+    } catch (_e) { anchor = null; }
+  }
+  setMode('align');
+}
+
+function readControllers(dt) {
+  const move = new THREE.Vector3();
+  let rise = 0;
+  for (const h of hands) {
+    const s = h.source, pad = s && s.gamepad;
+    if (!pad) continue;
+    const right = s.handedness === 'right', x = pad.axes[2] || 0, y = pad.axes[3] || 0, now = pad.buttons.map(b => b.pressed);
+    const dead = v => (Math.abs(v) < 0.15 ? 0 : v);
+    if (mode !== 'free') { /* in the real room only your legs move you */ }
+    else if (!right) {
+      readHead();
+      const f = headDir.clone().setY(0).normalize(), r = new THREE.Vector3(-f.z, 0, f.x);
+      move.addScaledVector(f, -dead(y)).addScaledVector(r, dead(x));
+    } else {
+      if (Math.abs(x) > 0.7 && snapReady) { turn(x > 0 ? -Math.PI / 6 : Math.PI / 6); snapReady = false; }
+      else if (Math.abs(x) < 0.3) snapReady = true;
+      if (Math.abs(y) > 0.5 && Math.abs(x) < 0.5) rise = -y;
+    }
+    const was = h.was, edge = i => now[i] && !was[i];
+    h.was = now;
+    if (mode === 'align') {
+      if (edge(5) && right) { alignText = ''; if (anchor) setMode('real'); else { setMode('free'); goStart(); } return; }
+      if (edge(5)) press.Y();
+      alignHand(h, now[0], edge(4), dt);
+      if (mode !== 'align') return;
+      continue;
+    }
+    if (edge(4)) press[right ? 'A' : 'X']();
+    if (edge(5)) press[right ? 'B' : 'Y']();
+    if (edge(3)) press[right ? 'R' : 'L']();
+    if (mode !== 'free') continue;
+    if (now[0] && !aiming) aiming = h;
+    if (aiming === h) {
+      if (now[0]) aimTeleport(h.ray);
+      else {
+        readHead();
+        rig.position.x += ring.position.x - head.x; rig.position.z += ring.position.z - head.z; rig.position.y = 0;
+        aiming = null; ring.visible = arc.visible = false;
+      }
+    }
+  }
+  if (mode !== 'free') { aiming = null; ring.visible = arc.visible = false; return; }
+  if (aiming && !aiming.source) { aiming = null; ring.visible = arc.visible = false; }
+  if (move.lengthSq()) rig.position.addScaledVector(move, 1.6 * dt);
+  if (rise) rig.position.y = Math.min(8, Math.max(0, rig.position.y + rise * dt));
+}
+
+// Without VR (a preview in the browser window): drag to look, W A S D to walk.
+const keys = new Set(); let drag = null;
+addEventListener('keydown', e => keys.add(e.code)); addEventListener('keyup', e => keys.delete(e.code)); addEventListener('blur', () => keys.clear());
+renderer.domElement.addEventListener('pointerdown', e => { drag = [e.clientX, e.clientY]; });
+addEventListener('pointerup', () => { drag = null; });
+addEventListener('pointermove', e => {
+  if (!drag) return;
+  camera.rotation.y += (e.clientX - drag[0]) * 0.0035; camera.rotation.x = Math.max(-1.5, Math.min(1.5, camera.rotation.x + (e.clientY - drag[1]) * 0.0035));
+  drag = [e.clientX, e.clientY];
+});
+
+// ── every frame
+let t0 = '', last = 0, frames = 0, countFrom = 0, slow = 0, lastTrail = 0;
+renderer.setAnimationLoop(now => {
+  const dt = Math.min(0.1, (now - last) / 1000 || 0); last = now;
+  const xr = renderer.xr.isPresenting;
+  // The headset pose is known only from the first frame with a tracked head.
+  if (startPending && xr && renderer.xr.getFrame() && renderer.xr.getFrame().getViewerPose(renderer.xr.getReferenceSpace())) {
+    if (startPending++ > 2) { startPending = false; if (mode === 'free') goStart(); }
+  }
+  if (xr) { const frame = renderer.xr.getFrame(); if (frame) followAnchor(frame, renderer.xr.getReferenceSpace()); readControllers(dt); if (t0 !== mode + alignText) { t0 = mode + alignText; drawPanel(); } }
+  else {
+    const f = a => (keys.has(a) ? 1 : 0);
+    readHead();
+    const d = headDir.clone().setY(0).normalize();
+    rig.position.addScaledVector(d, (f('KeyW') - f('KeyS')) * 1.6 * dt).addScaledVector(new THREE.Vector3(-d.z, 0, d.x), (f('KeyD') - f('KeyA')) * 1.6 * dt);
+  }
+  readHead();
+  sky.position.copy(head);
+  const t = performance.now(), dots = t - lastTrail > 100;
+  if (dots) lastTrail = t;
+  for (const d of drones.values()) {
+    if (!d.to) continue;
+    const x = d.data;
+    d.marker.position.lerpVectors(d.from, d.to, Math.min(1, (t - d.at) / 1000 / Math.max(0.02, d.step)));
+    d.body.rotation.set((x.roll || 0) * D2R, -(x.pitch || 0) * D2R, (x.yaw || 0) * D2R, 'ZYX');
+    for (const p of d.props) p.rotation.z += (x.armed ? 50 : 0) * dt * p.userData.dir;
+    d.body.material = look.dark ? bodyDark : bodyLit;
+    colorOf(d); d.led.material.color.copy(want);
+    const text = `${x.id}${x.age > 1 ? ' · no LH' : ''}`;
+    d.label.visible = d.trail.visible = d.line.visible = look.info;
+    d.label.userData.write(text); d.label.position.copy(d.marker.position).y += 0.12;
+    d.line.position.copy(d.marker.position); d.line.scale.y = Math.max(0.001, d.marker.position.y); d.line.material.opacity = look.dark ? 0.12 : 0.4;
+    if (dots && look.info) trailDots(d, t);
+  }
+  for (const g of [fleet, stations, axes]) g.children.forEach(s => {
+    if (!s.isSprite) return;
+    const size = s.userData.size * Math.max(0.6, s.position.distanceTo(head) * 0.6); s.scale.set(size * 512 / 96, size, 1);
+  });
+  updateLights();
+  renderer.render(scene, camera);
+  frames++;
+  if (t - countFrom > 1000) {
+    fps = frames * 1000 / (t - countFrom); frames = 0; countFrom = t;
+    // Shadows are the heaviest part: give them up rather than stutter in the headset.
+    slow = xr && look.dark && !shadowsTooSlow && cfg.dark && cfg.dark.shadows !== false && fps < 60 ? slow + 1 : 0;
+    if (slow >= 4) { shadowsTooSlow = true; slow = 0; }
+    drawPanel();
+  }
+});
+
+// ── the link with the PC
+const me = Math.random().toString(36).slice(2, 10);
+let live = null;
+function connect() {
+  if (live) live.close();
+  live = new EventSource('./live');
+  live.addEventListener('scene', e => {
+    const old = JSON.stringify(cfg.dark); cfg = JSON.parse(e.data); linkAt = performance.now();
+    if (cfg.dark && JSON.stringify(cfg.dark) !== old) { look.dark = !!cfg.dark.on; shadowsTooSlow = false; }
+    for (const d of drones.values()) { const c = cfg.colors && cfg.colors[d.id]; if (c && d.rgb.getHexString() !== new THREE.Color(c).getHexString()) removeDrone(d); }
+    applyScene();
+    if (cfg.room_rev && cfg.room_rev !== roomRev) loadRoom(cfg.room_rev);
+  });
+  live.addEventListener('drones', e => { linkAt = performance.now(); onDrones(JSON.parse(e.data)); });
+}
+connect();
+setInterval(() => {
+  const age = performance.now() - linkAt;
+  if (age > 5000 && live.readyState !== EventSource.CONNECTING) { linkAt = performance.now(); connect(); }      // the Wi-Fi came back
+  if (!problem && !loading && !renderer.xr.isPresenting) $('status').textContent = age > 3000 ? 'The PC does not answer' : `${drones.size} drone(s)${vrText}`;
+  fetch('./report', { method: 'POST', body: JSON.stringify({ id: me, fps: Math.round(fps), vr: renderer.xr.isPresenting, note: problem || (renderer.xr.isPresenting ? note2 : '') }) }).catch(() => {});
+}, 2000);
+
+// ── VR session
+let vrText = '';
+let kind = null;
+const PREVIEW = ': preview only (drag to look, W A S D)';
+if (!navigator.xr) vrText = ' · this browser has no VR' + PREVIEW;
+else (async () => {                                       // mixed reality first: the cameras are needed to align on the real room
+  for (const k of ['immersive-ar', 'immersive-vr']) if (!kind && await navigator.xr.isSessionSupported(k)) kind = k;
+  $('vr').disabled = !kind;
+  if (!kind) vrText = ' · no VR headset here' + PREVIEW;
+})();
+$('vr').addEventListener('click', async () => {
+  try {
+    const session = await navigator.xr.requestSession(kind, { requiredFeatures: ['local-floor'], optionalFeatures: ['anchors'] });
+    camera.position.set(0, 1.65, 0); camera.rotation.set(0, 0, 0);
+    hasPassthrough = kind === 'immersive-ar'; passthrough = false;
+    session.addEventListener('end', () => {
+      startPending = false; hasPassthrough = passthrough = false; anchor = null; aiming = null; ring.visible = arc.visible = false;
+      camera.position.set(0, 1.65, 0); camera.rotation.set(0, 0, 0); rig.rotation.set(0, 0, 0); alignText = ''; setMode('free'); goStart(); $('ui').hidden = false;
+    });
+    await renderer.xr.setSession(session);
+    renderer.xr.getReferenceSpace().addEventListener('reset', () => { if (mode === 'real' && !anchor) { setMode('align'); } });
+    startPending = 1; problem = ''; $('ui').hidden = true;
+    await startInRoom(session);
+  } catch (error) { note(`VR did not start: ${error.message}`); }
+});
+</script></body></html>

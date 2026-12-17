@@ -3,3 +3,5 @@ __pycache__/
 
 utils/bundle_targets.local
 utils/calibration/tracks/
+# Quest link: this PC's certificate, private key and code
+quest/
