@@ -5,8 +5,9 @@ WebXR only runs on a secure page, so the server makes itself a self-signed certi
 shows a warning the first time). Standard library only: the embedded Python of the desktop app has
 no certificate tools.
 
-It is READ ONLY for the headset and separate from the bridge's own API: nothing here can reach the
-flight controller. Every address contains a six-digit code (the room scan is private).
+It is separate from the bridge's own API: the headset only reads, except for the "cmd" address, whose
+flight commands all go through quest_control.py (off until switched on in LightHouse Studio, checked there,
+sent through the Skybrush Server). Every address contains a six-digit code (the room scan is private).
 """
 
 import base64
@@ -21,6 +22,8 @@ import ssl
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from quest_control import Refused
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 PORTS = range(8443, 8453)
@@ -136,8 +139,8 @@ CODE_PAGE = b"""<!doctype html><meta charset="utf-8"><meta name="viewport" conte
 class QuestServer:
     """state, fc, swarm: the bridge's sources of drone data. folder: where certificate and code are kept."""
 
-    def __init__(self, state, fc, swarm, folder):
-        self.state, self.fc, self.swarm, self.folder = state, fc, swarm, folder
+    def __init__(self, state, fc, swarm, folder, control=None):
+        self.state, self.fc, self.swarm, self.folder, self.control = state, fc, swarm, folder, control
         self.lock = threading.Lock()
         self.guess_lock = threading.Lock()
         self.server = None
@@ -190,6 +193,8 @@ class QuestServer:
         with self.lock:
             server, self.server = self.server, None
             self.headsets = {}
+        if self.control:
+            self.control.configure({"allowed": False})
         if server:
             server.shutdown()
             server.server_close()
@@ -201,6 +206,7 @@ class QuestServer:
             return {"running": self.server is not None, "port": self.port, "code": self.code,
                     "urls": [f"https://{a}:{self.port}/{self.code}" for a in local_addresses()] if self.server else [],
                     "files": {name: rev for name, (rev, _) in self.files.items()}, "scene_rev": self.scene_rev,
+                    "control": self.control.status() if self.control else None,
                     "headsets": [{k: v for k, v in h.items() if k != "at"} for h in self.headsets.values()]}
 
     def put_file(self, name, revision, data):
@@ -228,7 +234,10 @@ class QuestServer:
                 p = d["pos"]
                 if p:
                     out.append({"id": str(d["id"]), "p": [round(p[k], 4) for k in "xyz"], "yaw": p.get("yaw"), "age": p.get("age"),
-                                "n": p.get("count"), "roll": d["roll"], "pitch": d["pitch"], "armed": d["armed"], "light": d["light"]})
+                                "n": p.get("count"), "roll": d["roll"], "pitch": d["pitch"], "armed": d["armed"], "light": d["light"],
+                                "mode": d.get("mode"), "battery": d.get("battery"), "ekf": d.get("ekf_ok"), "cmd": d.get("cmd"),
+                                "override": d.get("override"), "volt": d.get("voltage"), "rx": self._rx(d),
+                                "target": self.control.target_of(d["id"]) if self.control else None})
             return out
         p, age = self.state.latest()
         if p is None:
@@ -237,6 +246,36 @@ class QuestServer:
         return [{"id": "DRONE", "p": [round(p[k], 4) for k in "xyz"], "yaw": p.get("yaw"), "age": round(age, 2),
                  "n": self.state.snapshot()["sequence"], "roll": hud.get("roll"), "pitch": hud.get("pitch"),
                  "armed": hud.get("armed"), "light": None}]
+
+    @staticmethod
+    def _rx(drone):
+        """Lighthouse reception for the drone's status page: per station how many sensors it reaches (a fresh ray
+        in at least half of the last snapshots) and its angle pairs per second; per sensor the decoded share."""
+        vis, rx = drone.get("vis"), drone.get("rx")
+        if not vis and not rx:
+            return None
+        out = {"names": ["BS4", "BS10", "BS0", "BS1"]}
+        if vis:
+            n = vis["n_bs"]
+            out["seen"] = [sum(1 for s in range(4) if vis["fresh"][s][b] >= 50) for b in range(n)]
+            out["names"] = out["names"][:n]
+        if rx:
+            out["load"], out["pairs"] = rx["load"], rx["pairs"][:len(out["names"])]
+            out["decoded"] = [round(100 * s["dec"] / s["cap"]) if s["cap"] else None for s in rx["sensors"]]
+            out["lost"] = [s["lost"] for s in rx["sensors"]]
+            out["cfg"] = all(s["cfg_ok"] for s in rx["sensors"])
+        return out
+
+    def command(self, client, data):
+        """Flying from the headset (quest_control.py). "alive" is its sign of life."""
+        if self.control is None:
+            return {"error": "not available"}
+        if data.get("op") == "alive":
+            return {"holder": self.control.alive(client, data.get("me"))}
+        try:
+            return self.control.command(client, data)
+        except Refused as error:
+            return {"error": str(error)}
 
     def _report(self, client, data):
         clean = {"fps": data.get("fps"), "vr": bool(data.get("vr")), "note": str(data.get("note") or "")[:300]}
@@ -310,13 +349,17 @@ class QuestServer:
                 if path is None:
                     return
                 length = int(self.headers.get("Content-Length") or 0)
-                if path != "report" or not 0 < length < 4096:
+                if path not in ("report", "cmd") or not 0 < length < 4096:
                     self.send_error(404)
                     return
                 try:
                     data = json.loads(self.rfile.read(length))
-                    quest._report(f"{self.client_address[0]}/{str(data.get('id'))[:16]}", data)
-                except (ValueError, AttributeError):
+                    client = f"{self.client_address[0]}/{str(data.get('client') or data.get('id'))[:16]}"
+                    if path == "cmd":
+                        self._send(json.dumps(quest.command(client, data)).encode(), "application/json")
+                        return
+                    quest._report(client, data)
+                except (ValueError, TypeError, AttributeError):
                     self.send_error(400)
                     return
                 self._send(b"{}", "application/json")
@@ -328,7 +371,7 @@ class QuestServer:
                 self.send_header("Content-Type", "text/event-stream")
                 self.send_header("Cache-Control", "no-store")
                 self.end_headers()
-                sent_scene, last, last_at = None, None, 0.0
+                sent_scene, last, last_at, sent_control = None, None, 0.0, None
                 running = quest.server
                 while quest.server is running and running is not None:
                     with quest.lock:
@@ -338,6 +381,10 @@ class QuestServer:
                     if key != sent_scene:
                         sent_scene = key
                         out += b"event: scene\ndata: " + json.dumps(scene).encode() + b"\n\n"
+                    control = json.dumps(quest.control.public() if quest.control else {"allowed": False}).encode()
+                    if control != sent_control:
+                        sent_control = control
+                        out += b"event: control\ndata: " + control + b"\n\n"
                     drones = json.dumps(quest.drones()).encode()
                     if drones != last or time.monotonic() - last_at > 1.0:   # at least once a second: the link is alive
                         last, last_at = drones, time.monotonic()

@@ -36,6 +36,7 @@ FILES = [
      "docs/valve-index-lighthousebasestation-gen2/textures/lh_basestation_valve_gen2.png"),
     ("utils/user_interface/display_real_time_windows.py", "utils/user_interface/display_real_time_windows.py"),
     ("utils/user_interface/quest_server.py", "utils/user_interface/quest_server.py"),
+    ("utils/user_interface/quest_control.py", "utils/user_interface/quest_control.py"),
     ("utils/user_interface/quest_vr.html", "utils/user_interface/quest_vr.html"),
     ("utils/angle_lib/lighthouse_types.py", "utils/angle_lib/lighthouse_types.py"),
     ("utils/calibration/calibration_lib", "utils/calibration/calibration_lib"),

@@ -622,6 +622,20 @@ body:not([data-fleet="swarm"]) #swarm-card { display: none; }
       <div class="row"><button id="quest-toggle" type="button" style="flex:1;" title="The room and the live drones in the headset, over the Wi-Fi">🥽 Start the Quest link</button></div>
       <div id="quest-url" style="font:600 15px ui-monospace,Consolas,monospace;color:#8adcf0;user-select:all;overflow-wrap:anywhere;"></div>
       <div id="quest-status" class="hint">Headset on the same Wi-Fi as this PC: it opens the address in its browser and you walk in this room.</div>
+      <div id="quest-fly-box" hidden>
+        <div class="grp-lbl" style="display:block;margin-top:8px;">FLY THE DRONES FROM THE HEADSET</div>
+        <label class="row" title="Off every time the link starts. Take-off, move, stop, land and LED colors, through the Skybrush Server INDOOR"><input id="quest-fly" type="checkbox"> Allow commands from the headset</label>
+        <div class="row"><div class="lbl" style="width:auto;" title="Height climbed by Take off">Take-off m</div><input id="qf-climb" type="number" step="0.1" min="0.3" max="2">
+          <div class="lbl" style="width:auto;">Speed m/s</div><input id="qf-speed" type="number" step="0.1" min="0.1" max="1"></div>
+        <div class="row"><div class="lbl" style="width:auto;" title="Heights a target may have: Z of the room">Height min</div><input id="qf-z_min" type="number" step="0.1" min="0.15" max="2.5">
+          <div class="lbl" style="width:auto;">max</div><input id="qf-z_max" type="number" step="0.1" min="0.5" max="3"></div>
+        <div class="row" title="Where targets may go, in room coordinates. The headset draws it on the floor"><div class="lbl" style="width:auto;">Area X</div><input id="qf-x0" type="number" step="0.1"><input id="qf-x1" type="number" step="0.1"></div>
+        <div class="row" title="Where targets may go, in room coordinates. The headset draws it on the floor"><div class="lbl" style="width:auto;">Area Y</div><input id="qf-y0" type="number" step="0.1"><input id="qf-y1" type="number" step="0.1"></div>
+        <div class="row" title="Smallest distance, seen from above, between a drone's way and the person in the headset / another drone"><div class="lbl" style="width:auto;">Away from the person m</div><input id="qf-person" type="number" step="0.1" min="0.8" max="3">
+          <div class="lbl" style="width:auto;">drones</div><input id="qf-gap" type="number" step="0.1" min="0.5" max="3"></div>
+        <label class="row" title="The headset refuses a target if the straight way to it touches the 3D model. Things that are not in the model are not seen"><input id="qf-obstacles" type="checkbox"> Keep away from the 3D model (25 cm)</label>
+        <div id="quest-fly-status" class="hint" style="white-space:pre-line;"></div>
+      </div>
     </div>
     <div class="hint">The drones are those of the Drone tab (one drone or swarm): connect there, then come back.</div>
   </div>
@@ -4952,12 +4966,36 @@ function questShow(s) {
   meshEl('quest-toggle').textContent = quest.on ? 'Stop the Quest link' : '🥽 Start the Quest link';
   meshEl('quest-toggle').classList.toggle('active', quest.on);
   meshEl('quest-url').textContent = quest.on && s ? s.urls[0] || 'this PC has no network address' : '';
-  box.classList.remove('bad');
+  box.classList.remove('bad'); questFlyShow(s && s.control);
   if (!quest.on || !s) { box.textContent = off; return; }
   const h = s.headsets.map(x => `${x.vr ? 'in VR' : 'page open'} · ${x.fps ?? '—'} fps${x.note ? ' · ' + x.note : ''}`);
   box.textContent = (h.length ? h.join(' | ') : 'Waiting for the headset: open this address in its browser, accept the certificate warning (Advanced → Proceed), press Enter VR. Then point at the lighthouse origin on the floor, hold the trigger, drag towards +X and let go.')
     + (s.urls.length > 1 && !h.length ? ` Other addresses of this PC: ${s.urls.slice(1).join(' , ')}` : '');
 }
+// Flying from the headset: the limits live in the bridge (quest_control.py), which checks every command.
+const QF = ['climb', 'speed', 'z_min', 'z_max', 'person', 'gap'], QF_AREA = ['x0', 'x1', 'y0', 'y1'];
+function questFlyShow(c) {
+  meshEl('quest-fly-box').hidden = !quest.on || !c;
+  if (!quest.on || !c) return;
+  const fill = (id, v) => { const el = meshEl(id); if (document.activeElement !== el && v != null) el.value = v; };
+  QF.forEach(k => fill('qf-' + k, c[k]));
+  QF_AREA.forEach((k, i) => fill('qf-' + k, c.area ? c.area[i] : null));
+  meshEl('qf-obstacles').checked = c.obstacles; meshEl('quest-fly').checked = c.allowed;
+  const box = meshEl('quest-fly-status'), noServer = fleetMode !== 'swarm' || !swarm.polling;
+  box.textContent = quest.flyError || (noServer ? 'Needs the Swarm mode of the Drone tab, connected to the Skybrush Server INDOOR.'
+    : !c.allowed ? 'Off. Before switching it on: someone with the radio ready to take over, nobody else in the flight area. The drones do not avoid obstacles.'
+    : `ON · ${c.headset ? 'the headset has the commands' : 'waiting for the headset (axes placed on the real room)'}${!mesh.meshes.length ? ' · no 3D model: obstacles are not checked' : ''}`)
+    + (c.log.length ? '\n' + c.log.join('\n') : '');
+  box.classList.toggle('bad', !!quest.flyError || (c.allowed && noServer));
+}
+async function questFlySend(data) {
+  try { const s = await questApi('control', JSON.stringify(data)); quest.flyError = ''; questFlyShow(s.control); }
+  catch (error) { quest.flyError = error.message; }
+}
+meshEl('quest-fly').addEventListener('change', e => questFlySend({ allowed: e.target.checked }));
+meshEl('qf-obstacles').addEventListener('change', e => questFlySend({ obstacles: e.target.checked }));
+QF.forEach(k => meshEl('qf-' + k).addEventListener('change', e => questFlySend({ [k]: e.target.value })));
+QF_AREA.forEach(k => meshEl('qf-' + k).addEventListener('change', () => questFlySend({ area: QF_AREA.map(x => +meshEl('qf-' + x).value) })));
 async function questSync() {                           // twice a second while the link is on
   if (!quest.on || quest.busy) return;
   quest.busy = true;

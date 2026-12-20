@@ -2,7 +2,8 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>LightHouse Studio · Quest</title>
 <!-- VR page for the Meta Quest browser, served by quest_server.py. It shows what LightHouse Studio sends:
-     the 3D room (room.bin), the scene settings and the live drones (server-sent events). Read only. -->
+     the 3D room (room.bin), the scene settings and the live drones (server-sent events). With the switch on the PC it also flies them: every command goes to
+     quest_control.py on the PC, which checks it and passes it to the Skybrush Server. -->
 <style>
 html, body { margin: 0; height: 100%; background: #0b0c0f; color: #ddd; font: 18px system-ui, sans-serif; overflow: hidden; }
 canvas { position: fixed; inset: 0; touch-action: none; }
@@ -146,7 +147,7 @@ function applyScene() {                                   // everything that onl
   roomMeshes.forEach(m => { m.material = dark ? m.userData.mat.dark : m.userData.mat.day; });
   emptyFloor.visible = !roomMeshes.length;
   scene.background = dark ? BG_DARK : BG; sky.material.color.copy(scene.background);
-  const tune = mode === 'align' && align.step === 'tune', see = passthrough || (mode === 'align' && hasPassthrough);
+  const tune = mode === 'align' && align.step === 'tune', see = passthrough || flightInView() || (mode === 'align' && hasPassthrough);
   for (const m of roomMats) for (const x of [m.day, m.dark]) if (x.transparent !== (tune && see)) { x.transparent = tune && see; x.opacity = x.transparent ? 0.4 : 1; x.needsUpdate = true; }
   room.visible = !see || tune; sky.visible = hasPassthrough && !see; emptyFloor.visible = emptyFloor.visible && !see;
   fleet.visible = stations.visible = mode !== 'align' || tune;
@@ -226,9 +227,19 @@ function makeDrone(id) {
   trail.frustumCulled = false;
   const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, -1, 0)]), new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.4 }));
   fleet.add(marker, label, trail, line);
-  return { id, rgb, marker, body, props, led, label, trail, line, dots: [], data: null, count: undefined, from: null, to: null, at: 0, step: 0.05, seen: 0, ledSeen: false };
+  return { id, rgb, marker, body, props, led, label, trail, line, dots: [], data: null, count: undefined, from: null, to: null, at: 0, step: 0.05, seen: 0, ledSeen: false, goal: null };
 }
+function setGoal(d, on) {                                 // where it is flying to
+  if (on) {
+    d.goal = new THREE.Group();
+    d.goal.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]), new THREE.LineBasicMaterial({ color: 0x6fd0ff, depthTest: false, toneMapped: false })),
+      new THREE.Mesh(new THREE.SphereGeometry(0.04, 12, 8), new THREE.MeshBasicMaterial({ color: 0x6fd0ff, toneMapped: false })));
+    d.goal.children[0].frustumCulled = false; fleet.add(d.goal);
+  } else { fleet.remove(d.goal); d.goal.children.forEach(o => { o.geometry.dispose(); o.material.dispose(); }); d.goal = null; }
+}
+function lineTo(line, a, b) { const p = line.geometry.attributes.position; p.setXYZ(0, a.x, a.y, a.z); p.setXYZ(1, b.x, b.y, b.z); p.needsUpdate = true; }
 function removeDrone(d) {
+  if (d.goal) setGoal(d, false);
   fleet.remove(d.marker, d.label, d.trail, d.line); drop(d.label); d.trail.geometry.dispose(); d.trail.material.dispose(); d.body.geometry.dispose(); drones.delete(d.id);
 }
 function onDrones(list) {
@@ -237,6 +248,8 @@ function onDrones(list) {
     let d = drones.get(x.id);
     if (!d) drones.set(x.id, d = makeDrone(x.id));
     d.data = x; d.seen = now;
+    (d.rate ??= []).push([now, x.n]); while (now - d.rate[0][0] > 2000) d.rate.shift();   // positions per second
+    if (!x.target !== !d.goal) setGoal(d, !!x.target);
     if (x.light && x.light[0] + x.light[1] + x.light[2] > 0) d.ledSeen = true;
     if (x.n === d.count && d.to) continue;
     d.count = x.n;
@@ -356,7 +369,7 @@ function drawPanel() {
   const live = performance.now() - linkAt < 3000, n = drones.size;
   const lines = [[live ? `${n} drone${n === 1 ? '' : 's'} live` : 'PC not reachable', live ? '#7fe3a0' : '#ff7b6b'], [`${Math.round(fps)} fps${shadowsTooSlow && look.dark ? ' · shadows off (too slow)' : ''}`, '#8fa3b8']];
   for (const d of drones.values()) if (lines.length < 5 && d.data) lines.push([`${d.id}  ${d.data.p.map(v => v.toFixed(2)).join('  ')}${d.data.age > 1 ? '  (old)' : ''}`, '#' + d.rgb.getHexString()]);
-  const help = mode === 'align' ? align.step === 'tune' ? ['Left stick: move', 'Right stick: turn · up / down: height', 'A: done    B: cancel'] : ['B: skip, walk with the sticks']
+  const help = flying() ? ['Point at a drone, trigger: its menu', 'Grip: grab it and put it where it must go, then GO', 'Right stick up / down while grabbing: far / near', 'Manual control (menu): grip + sticks', 'B: STOP all the drones', 'A: dark room    Y: hide this', 'Left stick click: correct the axes'] : mode === 'align' ? align.step === 'tune' ? ['Left stick: move', 'Right stick: turn · up / down: height', 'A: done    B: cancel'] : ['B: skip, walk with the sticks']
     : [...(mode === 'real' ? ['Walk: the model is on the real room'] : ['Sticks: walk, turn, height · Trigger: teleport']),
        'A: dark room    B: labels and trails', `${hasPassthrough ? 'X: see the real room    ' : ''}Y: hide this`,
        'Left stick click: correct the axes', `Right stick click: ${mode === 'real' ? 'walk with the sticks' : 'back to the real room'}`];
@@ -378,8 +391,318 @@ function drawPanel() {
   for (const t of help) write(t, '27px system-ui, sans-serif', '#d7dee6', 36);
   panelMap.needsUpdate = true;
 }
+// ── flying the drones (only when allowed on the PC, and only with the axes on the real room)
+let control = { allowed: false };
+const roomOf = v => [v.x, -v.z, v.y], flyGroup = new THREE.Group(); world.add(flyGroup);
+const fly = { sel: null, ghost: null, hover: null, button: null, hold: 0, held: false, text: '', textAt: -1e9, aliveAt: 0, seen: false,
+  manual: null, jogId: null, jogAt: 0, jogBusy: false, stopAfter: null, page: 'fly',   // page of the menu: fly / status     // manual control: the drone, the one being moved
+  tell(t) { fly.text = t; fly.textAt = performance.now(); } };
+const flying = () => control.allowed && mode === 'real' && hasPassthrough;
+const flightInView = () => flying() && (!!fly.sel || [...drones.values()].some(d => d.data && d.data.armed));   // then the real room is always visible
+async function command(op, id, extra = {}) {
+  try {
+    const r = await fetch('./cmd', { method: 'POST', body: JSON.stringify({ op, id, client: me, me: mode === 'real' ? roomOf(head) : null, ...extra }), signal: AbortSignal.timeout(6000) });
+    const a = r.ok ? await r.json() : { error: `The PC refused the command (${r.status})` };
+    if (a.error) fly.tell(a.error);
+    return a;
+  } catch (_e) { fly.tell('The PC does not answer'); return { error: 'link' }; }
+}
+function stopAll() { fly.ghost = fly.manual = fly.jogId = null; fly.tell('STOP'); command('stop', ''); }
+function jogStop() {                                     // after the stick message still on its way, if any
+  const id = fly.jogId; fly.jogId = null;
+  if (id && fly.jogBusy) fly.stopAfter = id; else if (id) command('jog', id, { stop: true });
+}
+function flyEnd() { jogStop(); fly.sel = fly.ghost = fly.hover = fly.button = fly.manual = null; fly.hold = 0; fly.page = 'fly'; }
+
+// The model of the room as a grid of 10 cm cells, to see if the straight way to a target crosses something. The
+// triangles are marked a few at a time, so that the picture does not stop.
+const CELL = 0.1, CLEAR = 0.25;
+let grid = null, gridKey = '', gridWork = null;
+const ball = []; for (let x = -3; x <= 3; x++) for (let y = -3; y <= 3; y++) for (let z = -3; z <= 3; z++) if (Math.hypot(x, y, z) * CELL <= CLEAR) ball.push([x, y, z]);
+function* markCells(g) {
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+  let work = 0;
+  for (const mesh of roomMeshes) {
+    const pos = mesh.geometry.attributes.position, index = mesh.geometry.index;
+    for (let i = 0; i < index.count; i += 3) {
+      a.fromBufferAttribute(pos, index.getX(i)).applyMatrix4(mesh.matrixWorld); b.fromBufferAttribute(pos, index.getX(i + 1)).applyMatrix4(mesh.matrixWorld); c.fromBufferAttribute(pos, index.getX(i + 2)).applyMatrix4(mesh.matrixWorld);
+      const n = Math.min(400, Math.max(1, Math.ceil(Math.max(a.distanceTo(b), b.distanceTo(c), c.distanceTo(a)) / 0.08)));
+      for (let u = 0; u <= n; u++) for (let v = 0; v <= n - u; v++) {
+        const p = u / n, q = v / n, r = 1 - p - q;
+        const k = g.at(a.x * r + b.x * p + c.x * q, a.y * r + b.y * p + c.y * q, a.z * r + b.z * p + c.z * q);
+        if (k >= 0) g.cells[k] = 1;
+      }
+      work += n * n + 4;
+      if (work > 12000) { work = 0; yield; }
+    }
+  }
+}
+function buildGrid() {                                    // every frame: starts again when the model or its place changes
+  if (!control.area || !control.obstacles || !roomMeshes.length) { grid = gridWork = null; gridKey = ''; return; }
+  room.updateMatrixWorld(true);
+  const key = JSON.stringify([roomRev, room.matrixWorld.elements, control.area, control.z_max]);
+  if (key !== gridKey) {
+    gridKey = key; grid = null;
+    const [x0, x1, y0, y1] = control.area, o = [x0 - 1.5, -2, -y1 - 1.5], n = [x1 - x0 + 3, control.z_max + 3.5, y1 - y0 + 3].map(v => Math.ceil(v / CELL));
+    const g = { cells: new Uint8Array(n[0] * n[1] * n[2]), n, at(x, y, z) {
+      const i = Math.floor((x - o[0]) / CELL), j = Math.floor((y - o[1]) / CELL), k = Math.floor((z - o[2]) / CELL);
+      return i < 0 || j < 0 || k < 0 || i >= n[0] || j >= n[1] || k >= n[2] ? -1 : i + n[0] * (j + n[1] * k);
+    } };
+    gridWork = { g, steps: markCells(g) };
+  }
+  if (gridWork && gridWork.steps.next().done) { grid = gridWork.g; gridWork = null; }
+}
+function crosses(a, b) {                                  // does a drone going from a to b touch the model?
+  const length = a.distanceTo(b), p = new THREE.Vector3(), steps = Math.max(1, Math.ceil(length / CELL));
+  for (let i = 1; i <= steps; i++) {
+    if (i < steps && length * i / steps < 0.45) continue; // what it stands on, or is already beside
+    p.lerpVectors(a, b, i / steps);
+    let hit = 0;
+    for (const [x, y, z] of ball) { const k = grid.at(p.x + x * CELL, p.y + y * CELL, p.z + z * CELL); if (k >= 0 && grid.cells[k] && ++hit > 2) return true; }   // 1-2 cells: noise of the scan
+  }
+  return false;
+}
+const flat = (p, a, b) => {                               // distance of p from the segment a-b, seen from above
+  const dx = b.x - a.x, dz = b.z - a.z, l = dx * dx + dz * dz, t = l < 1e-9 ? 0 : Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.z - a.z) * dz) / l));
+  return Math.hypot(a.x + t * dx - p.x, a.z + t * dz - p.z);
+};
+function whyNot(d, to) {                                  // the same checks of the PC, shown before asking, and the model
+  const from = d.marker.position, way = (p, limit) => flat(p, from, to) < Math.min(limit, Math.hypot(from.x - p.x, from.z - p.z) - 0.02) || Math.hypot(to.x - p.x, to.z - p.z) < limit;
+  if (!d.data.armed) return 'It is not flying';
+  if (d.data.age == null || d.data.age > 0.5) return 'No fresh lighthouse position';
+  if (way(head, control.person)) return 'Too near you';
+  for (const o of drones.values()) if (o !== d && o.to && o.data.armed && way(o.marker.position, control.gap)) return `Too near drone ${o.id}`;
+  if (control.obstacles && roomMeshes.length) { if (!grid) return 'Reading the room model…'; if (crosses(from, to)) return 'The way crosses the room model'; }
+  return '';
+}
+
+// The ghost: a copy of the drone held by the controller, then left where the drone must go.
+const ghostMat = new THREE.MeshBasicMaterial({ color: 0x6fd0ff, transparent: true, opacity: 0.6, depthTest: false, toneMapped: false });
+const ghostMesh = new THREE.Group(), ghostBody = new THREE.Mesh(frameGeometry(0xffffff), ghostMat);
+ghostMesh.rotation.x = -Math.PI / 2; ghostMesh.add(ghostBody); ghostBody.renderOrder = 11;
+const lineOf = (points, color) => { const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints(points), new THREE.LineBasicMaterial({ color, depthTest: false, toneMapped: false })); l.frustumCulled = false; l.renderOrder = 11; return l; };
+const V0 = () => new THREE.Vector3(), jogLine = lineOf([V0(), V0()], 0x56b4ff), ghostWay = lineOf([V0(), V0()], 0x6fd0ff), ghostDrop = lineOf([V0(), V0()], 0x9fb0c0), areaLine = lineOf([V0(), V0(), V0(), V0(), V0()], 0x6fd0ff), ray = lineOf([V0(), V0()], 0x6fd0ff);
+const ghostLabel = labelOf('', '#ffffff'); ghostLabel.userData.size = 0.06;
+const mark = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.006, 8, 40).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x6fd0ff, depthTest: false, toneMapped: false })); mark.renderOrder = 11;
+flyGroup.add(jogLine, ghostMesh, ghostWay, ghostDrop, areaLine, ray, ghostLabel, mark);
+
+// The menu beside the selected drone. [name, text, color, x, y, w, h, hold]: buttons that move the drone must be held.
+const COLORS = ['#ff0000', '#ff7a00', '#ffe000', '#00ff00', '#00ffff', '#0040ff', '#c000ff', '#ffffff'];
+const menuCanvas = document.createElement('canvas'); menuCanvas.width = 640; menuCanvas.height = 640;
+const menuMap = new THREE.CanvasTexture(menuCanvas); menuMap.colorSpace = THREE.SRGBColorSpace;
+const menu = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: menuMap, transparent: true, depthTest: false, toneMapped: false }));
+menu.renderOrder = 12; menu.visible = false; flyGroup.add(menu);
+let menuText = '';
+const HOLD_S = 0.8;
+function buttons() {
+  const d = drones.get(fly.sel), g = fly.ghost, out = [];
+  if (!d) return out;
+  if (fly.page === 'status') return [['back', 'Back', '#3a4656', 30, 520, 280, 90, false],
+    d.data.armed ? ['stop', 'STOP', '#c62828', 330, 520, 280, 90, false] : ['close', 'Close', '#3a4656', 330, 520, 280, 90, false]];
+  if (d.data.armed) {
+    out.push(['stop', 'STOP', '#c62828', 30, 150, 280, 100, false], ['land', 'Land (hold)', '#8a5a00', 330, 150, 280, 100, true]);
+    if (g && !g.hand) out.push(['go', g.why ? 'GO' : 'GO (hold)', g.why ? '#3a3f47' : '#1f7a44', 30, 270, 280, 100, true], ['cancel', 'Cancel', '#3a4656', 330, 270, 280, 100, false]);
+    else out.push(['manual', fly.manual === d.id ? 'Manual control: ON' : 'Manual control', fly.manual === d.id ? '#1f5fa8' : '#3a4656', 30, 270, 580, 100, false]);
+  } else out.push(['takeoff', `Take off to ${control.climb.toFixed(1)} m (hold)`, '#1f7a44', 30, 150, 580, 100, true]);
+  COLORS.forEach((c, i) => out.push(['color' + i, '', c, 30 + 73 * i, 430, 64, 64, false]));
+  out.push(['auto', 'Automatic lights', '#3a4656', 30, 520, 270, 90, false], ['status', 'Status', '#2d5a7a', 315, 520, 140, 90, false], ['close', 'Close', '#3a4656', 470, 520, 140, 90, false]);
+  return out;
+}
+// The status page: battery and lighthouse reception of the selected drone. [text, color] per line.
+const GOOD = '#5fd38a', FAIR = '#ffcf5c', BAD = '#ff6b5c', DIM = '#9fb0c0';
+function statusLines(d) {
+  const x = d.data, rx = x.rx || {}, r = d.rate || [], hz = r.length > 1 ? (r.at(-1)[1] - r[0][1]) * 1000 / Math.max(1, r.at(-1)[0] - r[0][0]) : 0;
+  const level = (v, good, fair) => (v == null ? DIM : v >= good ? GOOD : v >= fair ? FAIR : BAD);
+  const out = [[`Battery   ${x.battery != null ? x.battery + ' %' : '?'}${x.volt != null ? `   ${x.volt.toFixed(2)} V` : ''}`, level(x.battery, 45, 25)],
+    [`Position  ${Math.round(hz)}/s  age ${x.age != null ? Math.round(1000 * x.age) + ' ms' : '?'}  EKF ${x.ekf ? 'ok' : 'not ready'}`,
+      x.ekf && x.age != null && x.age < 0.3 ? level(hz, 20, 8) : BAD]];
+  out.push(['Station   sensors       pairs/s', DIM]);
+  (rx.names || []).forEach((name, b) => {
+    const seen = rx.seen ? rx.seen[b] : null, pairs = rx.pairs ? rx.pairs[b] : null;
+    out.push([`${name.padEnd(6)}    ${seen == null ? '?   ' : '●'.repeat(seen) + '○'.repeat(4 - seen)} ${seen == null ? '   ' : seen + '/4'}    ${pairs ?? '?'}`, level(seen, 3, 1)]);
+  });
+  if (!rx.names) out.push(['No lighthouse data from the Pico', BAD]);
+  if (rx.decoded) {
+    const worst = Math.min(...rx.decoded.map(v => v ?? 0)), lost = rx.lost.reduce((a, b) => a + b, 0);
+    out.push([`Decoded ${rx.decoded.map((v, i) => `S${i} ${v ?? '-'}%`).join(' ')}`, level(worst, 60, 30)]);
+    out.push([`Pico load ${rx.load} %${lost ? `   lost ${lost}` : ''}${rx.cfg ? '' : '   sensor setup NOT ok'}`, rx.cfg && !lost && rx.load < 90 ? DIM : FAIR]);
+  }
+  return out;
+}
+function drawMenu() {
+  const d = drones.get(fly.sel), list = buttons(), x = d.data, recent = performance.now() - fly.textAt < 6000, cmd = x.cmd || {};
+  const info = recent ? fly.text : fly.ghost && fly.ghost.why ? fly.ghost.why : cmd.state === 'running' ? { takeoff: 'Taking off…', goto: 'On its way…', hold: 'Stopping…', land: 'Landing…' }[cmd.op] || '' : cmd.state === 'failed' ? cmd.text
+    : x.armed ? (fly.manual === d.id ? 'Hold a grip: left stick moves, right stick height' : fly.ghost ? 'Hold GO to send it there' : 'Grab it with the grip to move it') : x.ekf ? 'On the ground' : 'The EKF is not ready';
+  const title = `${d.id}  ${String(x.mode || '?').toUpperCase()}${x.battery != null ? `  ${x.battery}%` : ''}`, progress = Math.round(20 * Math.min(1, fly.hold / HOLD_S));
+  const page = fly.page === 'status' ? statusLines(d) : null;
+  const key = JSON.stringify([title, info, list, fly.button, progress, x.override, page]);
+  if (key === menuText) return;
+  menuText = key;
+  const g = menuCanvas.getContext('2d');
+  g.clearRect(0, 0, 640, 640); g.fillStyle = 'rgba(14,17,22,.94)'; g.beginPath(); g.roundRect(0, 0, 640, 640, 30); g.fill();
+  g.textBaseline = 'middle'; g.textAlign = 'left'; g.fillStyle = '#ffffff'; g.font = '600 40px system-ui, sans-serif'; g.fillText(title, 30, 45, 580);
+  g.fillStyle = recent || cmd.state === 'failed' || (fly.ghost && fly.ghost.why) ? '#ffcf5c' : '#9fb0c0'; g.font = '32px system-ui, sans-serif'; if (!page) g.fillText(info, 30, 105, 580);
+  if (page) page.forEach(([text, color], i) => { g.fillStyle = color; g.font = (i === 2 ? '24px' : '30px') + ' ui-monospace, monospace'; g.fillText(text, 30, 100 + i * 46, 580); });
+  else { g.fillStyle = '#9fb0c0'; g.font = '28px system-ui, sans-serif'; g.fillText('LED color', 30, 405); }
+  g.textAlign = 'center';
+  for (const [name, text, color, bx, by, w, h, hold] of list) {
+    const over = fly.button === name;
+    g.fillStyle = color; g.beginPath(); g.roundRect(bx, by, w, h, 16); g.fill();
+    if (over && hold && progress) { g.fillStyle = 'rgba(255,255,255,.45)'; g.beginPath(); g.roundRect(bx, by, w * progress / 20, h, 16); g.fill(); }
+    if (over) { g.strokeStyle = '#ffffff'; g.lineWidth = 6; g.beginPath(); g.roundRect(bx, by, w, h, 16); g.stroke(); }
+    g.fillStyle = '#ffffff'; g.font = '600 34px system-ui, sans-serif'; g.fillText(text, bx + w / 2, by + h / 2, w - 16);
+  }
+  menuMap.needsUpdate = true;
+}
+function pushed(name) {
+  const id = fly.sel, g = fly.ghost;
+  if (name === 'stop') { fly.ghost = fly.manual = fly.jogId = null; command('stop', id); }
+  else if (name === 'land') { fly.ghost = fly.manual = fly.jogId = null; command('land', id); }
+  else if (name === 'manual') { if (fly.manual === id) { jogStop(); fly.manual = null; } else { fly.ghost = null; fly.manual = id; } }
+  else if (name === 'takeoff') {
+    const d = drones.get(id), top = d.marker.position.clone(); top.y += control.climb;
+    if (control.obstacles && roomMeshes.length && !grid) fly.tell('Reading the room model…');
+    else if (grid && crosses(d.marker.position, top)) fly.tell('The room model is in the way above it');
+    else command('takeoff', id);
+  } else if (name === 'go' && g && !g.hand) {
+    g.why = whyNot(drones.get(id), g.p);
+    if (g.why) fly.tell(g.why);
+    else command('goto', id, { target: roomOf(g.p) }).then(a => { if (!a.error && fly.ghost === g) fly.ghost = null; });
+  } else if (name === 'cancel') fly.ghost = null;
+  else if (name === 'status') fly.page = 'status';
+  else if (name === 'back') fly.page = 'fly';
+  else if (name === 'close') flyEnd();
+  else if (name === 'auto') command('led', id, { color: null });
+  else if (name.startsWith('color')) { const c = parseInt(COLORS[+name.slice(5)].slice(1), 16); command('led', id, { color: [c >> 16, (c >> 8) & 255, c & 255] }); }
+}
+const caster = new THREE.Raycaster();
+function buzz(h) { const a = h.source.gamepad.hapticActuators; if (a && a[0] && a[0].pulse) a[0].pulse(0.5, 40); }
+function flyHand(h, now, was, dt) {                       // every frame, the right controller
+  h.ray.updateWorldMatrix(true, false);
+  const p = new THREE.Vector3().setFromMatrixPosition(h.ray.matrixWorld), dir = new THREE.Vector3(0, 0, -1).transformDirection(h.ray.matrixWorld);
+  const g = fly.ghost, down = i => now[i] && !was[i];
+  let reach = 4, button = null, hover = null;
+  if (g && g.hand === h) {                                // carrying the ghost
+    const y = h.source.gamepad.axes[3] || 0;
+    if (Math.abs(y) > 0.2) g.far = Math.min(10, Math.max(0.5, g.far - y * 1.5 * dt));
+    g.p.copy(p).addScaledVector(dir, g.far).add(g.off);
+    const a = control.area;
+    g.p.x = Math.min(a[1], Math.max(a[0], g.p.x)); g.p.z = -Math.min(a[3], Math.max(a[2], -g.p.z)); g.p.y = Math.min(control.z_max, Math.max(control.z_min, g.p.y));
+    if (!now[1]) { g.hand = null; buzz(h); }
+    reach = g.far;
+  } else {
+    if (menu.visible) {
+      caster.set(p, dir); menu.updateWorldMatrix(true, false);
+      const hit = caster.intersectObject(menu, false)[0];
+      if (hit) {
+        const x = hit.uv.x * 640, y = (1 - hit.uv.y) * 640, b = buttons().find(b => x >= b[3] && x <= b[3] + b[5] && y >= b[4] && y <= b[4] + b[6]);
+        reach = hit.distance; button = b ? b[0] : 'menu';
+        if (b && b[7]) {                                  // pressed on the button and held there
+          if (down(0)) fly.held = b[0];
+          if (now[0] && fly.held === b[0]) { fly.hold += dt; if (fly.hold >= HOLD_S) { fly.held = false; fly.hold = 0; buzz(h); pushed(b[0]); } } else fly.hold = 0;
+        } else if (b && down(0)) { buzz(h); pushed(b[0]); }
+      }
+    }
+    if (!button) {                                        // the nearest drone to the pointer, or the ghost left there
+      let best = 1;
+      const test = (q, what) => { const v = q.clone().sub(p), along = v.dot(dir); if (along < 0.1) return; const off = v.addScaledVector(dir, -along).length() / Math.max(0.2, 0.07 * along); if (off < best) { best = off; hover = what; reach = along; } };
+      for (const d of drones.values()) if (d.to) test(d.marker.position, d.id);
+      if (g && !g.hand) test(g.p, 'ghost');
+      if (hover && hover !== 'ghost' && down(0)) { if (fly.sel !== hover) fly.ghost = null; fly.sel = hover; fly.textAt = -1e9; buzz(h); applyScene(); }
+      if (hover && down(1) && fly.manual) fly.tell('Manual control is on: switch it off in the menu to grab');
+      else if (hover && down(1)) {
+        const d = drones.get(hover === 'ghost' ? g.id : hover);
+        if (!d.data.armed) { fly.sel = d.id; fly.tell('Take off first'); }
+        else if (!control.area) fly.tell('The stations are not calibrated');
+        else {
+          const at = hover === 'ghost' ? g.p : d.marker.position, far = at.clone().sub(p).dot(dir);
+          fly.sel = d.id; fly.textAt = -1e9; buzz(h);
+          fly.ghost = { id: d.id, hand: h, far, off: at.clone().sub(p).addScaledVector(dir, -far), p: at.clone(), why: '', checked: 0 };
+        }
+      }
+    }
+  }
+  if (button !== fly.button || !now[0]) { fly.hold = 0; if (!now[0]) fly.held = false; }
+  fly.button = button; fly.hover = hover;
+  ray.visible = true; lineTo(ray, p, p.clone().addScaledVector(dir, reach));
+}
+function flyFrame(dt) {
+  const on = flying(), t = performance.now();
+  if (!on) { if (fly.sel || fly.ghost) flyEnd(); if (flyGroup.visible) { flyGroup.visible = false; menu.visible = false; applyScene(); } }
+  // Sign of life: it comes from the frames of the picture, so it stops when the headset is taken off.
+  if (control.allowed && t - fly.aliveAt > 300) {
+    fly.aliveAt = t; readHead();
+    fetch('./cmd', { method: 'POST', body: JSON.stringify({ op: 'alive', client: me, me: mode === 'real' ? roomOf(head) : null }), signal: AbortSignal.timeout(2000) }).then(r => r.json())
+      .then(a => { if (a.holder === false && control.allowed) fly.tell('Another headset has the commands'); }).catch(() => {});
+  }
+  if (!on) return;
+  flyGroup.visible = true; buildGrid();
+  if (flightInView() !== fly.seen) { fly.seen = flightInView(); applyScene(); }
+  if (!hands.some(h => h.source && h.source.gamepad && h.source.handedness === 'right')) { ray.visible = false; if (fly.ghost && fly.ghost.hand) fly.ghost.hand = null; }
+  const d = drones.get(fly.sel), g = fly.ghost;
+  if (fly.sel && !d) flyEnd();
+  const shown = !!(d && d.to), ghost = shown && !!g, hover = fly.hover && fly.hover !== 'ghost' ? drones.get(fly.hover) : d;
+  mark.visible = !!hover; if (hover) mark.position.copy(hover.marker.position);
+  ghostMesh.visible = ghostWay.visible = ghostDrop.visible = ghostLabel.visible = ghost; areaLine.visible = ghost;
+  if (ghost) {
+    if (t - g.checked > 100) { g.checked = t; g.why = whyNot(d, g.p); }
+    const color = g.why ? 0xff5040 : 0x6fd0ff;
+    ghostMesh.position.copy(g.p); ghostBody.rotation.z = (d.data.yaw || 0) * D2R; ghostMat.color.setHex(color); ghostWay.material.color.setHex(color);
+    lineTo(ghostWay, d.marker.position, g.p); lineTo(ghostDrop, g.p, new THREE.Vector3(g.p.x, 0, g.p.z));
+    ghostLabel.userData.write(g.why || `height ${g.p.y.toFixed(2)} m`); ghostLabel.position.copy(g.p).y += 0.1;
+    const [x0, x1, y0, y1] = control.area, q = areaLine.geometry.attributes.position;
+    [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]].forEach(([x, y], i) => q.setXYZ(i, x, 0.01, -y)); q.needsUpdate = true;
+  }
+  const place = shown && !(g && g.hand);
+  if (place) {
+    const at = d.marker.position, far = Math.max(0.6, at.distanceTo(head)), size = 0.22 * Math.max(1, far * 0.75), side = new THREE.Vector3().subVectors(at, head).setY(0).normalize();
+    const to = at.clone().add(new THREE.Vector3(-side.z, 0, side.x).multiplyScalar(0.2 + size * 0.55)); to.y = Math.max(0.1 + size / 2, to.y);
+    if (!menu.visible || menu.position.distanceTo(to) > 0.5) menu.position.copy(to); else menu.position.lerp(to, Math.min(1, 4 * dt));   // steady enough to be pointed at
+    menu.scale.setScalar(size); menu.lookAt(head); drawMenu();
+  }
+  menu.visible = place;
+  manualFrame(d, t);
+}
+// Manual control: while a grip is held the sticks give the velocity (left: forward / sideways as seen from the head,
+// right: up / down), sent ten times a second. The PC keeps it in the limits; the drone stops by itself when the
+// messages stop, so letting go of the grip, taking the headset off or a lost link all stop it.
+function manualFrame(d, t) {
+  jogLine.visible = false;
+  if (!fly.manual || !d || d.id !== fly.manual || !d.data.armed) { if (fly.manual && d && !d.data.armed) fly.manual = null; if (fly.jogId) jogStop(); return; }
+  let held = false, sx = 0, sy = 0, up = 0;
+  for (const h of hands) {
+    const pad = h.source && h.source.gamepad;
+    if (!pad) continue;
+    if (pad.buttons[1] && pad.buttons[1].pressed) held = true;
+    if (h.source.handedness === 'left') { sx = pad.axes[2] || 0; sy = pad.axes[3] || 0; } else if (h.source.handedness === 'right') up = -(pad.axes[3] || 0);
+  }
+  const curve = v => (Math.abs(v) < 0.15 ? 0 : Math.sign(v) * ((Math.abs(v) - 0.15) / 0.85) ** 2);   // fine near the centre
+  readHead();
+  const f = headDir.clone().setY(0);
+  if (f.lengthSq() < 1e-6) f.set(0, 0, -1);
+  f.normalize();
+  const v = new THREE.Vector3().addScaledVector(f, -curve(sy)).addScaledVector(new THREE.Vector3(-f.z, 0, f.x), curve(sx));
+  v.y = curve(up);
+  if (v.length() > 1) v.normalize();
+  v.multiplyScalar(control.speed);
+  if (!held || v.lengthSq() < 1e-4) { if (fly.jogId) jogStop(); return; }
+  const from = d.marker.position, to = from.clone().addScaledVector(v.clone().normalize(), 0.5 + v.length() * 1.1);
+  jogLine.visible = true; lineTo(jogLine, from, to);
+  if (control.obstacles && roomMeshes.length) {
+    if (!grid) { fly.tell('Reading the room model…'); if (fly.jogId) jogStop(); return; }
+    if (crosses(from, to)) { fly.tell('The room model is in the way'); jogLine.material.color.setHex(0xff5040); if (fly.jogId) jogStop(); return; }
+  }
+  jogLine.material.color.setHex(0x56b4ff);
+  if (t - fly.jogAt < 100 || fly.jogBusy) return;
+  fly.jogAt = t; fly.jogBusy = true; fly.jogId = d.id;
+  command('jog', d.id, { v: roomOf(v) }).then(a => {
+    fly.jogBusy = false;
+    if (a.error && fly.jogId === d.id) fly.jogId = null;
+    if (fly.stopAfter) { const id = fly.stopAfter; fly.stopAfter = null; if (fly.jogId !== id) command('jog', id, { stop: true }); }
+  });
+}
 const press = { A() { look.dark = !look.dark; applyScene(); }, B() { look.info = !look.info; applyScene(); }, 
-  X() { if (hasPassthrough) { passthrough = !passthrough; applyScene(); } }, Y() { panel.visible = !panel.visible; },
+  X() { if (flightInView()) fly.tell('The real room stays visible while drones fly'); else if (hasPassthrough) { passthrough = !passthrough; applyScene(); } }, Y() { panel.visible = !panel.visible; },
   L() { passthrough = false; setMode('align', mode === 'real' ? 'tune' : 'point'); },   // correct the axes, or place them
   R() {                                                   // real room <-> sticks
     passthrough = false;
@@ -514,8 +837,9 @@ function readControllers(dt) {
       continue;
     }
     if (edge(4)) press[right ? 'A' : 'X']();
-    if (edge(5)) press[right ? 'B' : 'Y']();
+    if (edge(5)) { if (right && flying()) stopAll(); else press[right ? 'B' : 'Y'](); }
     if (edge(3)) press[right ? 'R' : 'L']();
+    if (right && flying()) flyHand(h, now, was, dt);
     if (mode !== 'free') continue;
     if (now[0] && !aiming) aiming = h;
     if (aiming === h) {
@@ -553,7 +877,7 @@ renderer.setAnimationLoop(now => {
   if (startPending && xr && renderer.xr.getFrame() && renderer.xr.getFrame().getViewerPose(renderer.xr.getReferenceSpace())) {
     if (startPending++ > 2) { startPending = false; if (mode === 'free') goStart(); }
   }
-  if (xr) { const frame = renderer.xr.getFrame(); if (frame) followAnchor(frame, renderer.xr.getReferenceSpace()); readControllers(dt); if (t0 !== mode + alignText) { t0 = mode + alignText; drawPanel(); } }
+  if (xr) { const frame = renderer.xr.getFrame(); if (frame) followAnchor(frame, renderer.xr.getReferenceSpace()); readControllers(dt); flyFrame(dt); if (t0 !== mode + alignText) { t0 = mode + alignText; drawPanel(); } }
   else {
     const f = a => (keys.has(a) ? 1 : 0);
     readHead();
@@ -577,8 +901,9 @@ renderer.setAnimationLoop(now => {
     d.label.userData.write(text); d.label.position.copy(d.marker.position).y += 0.12;
     d.line.position.copy(d.marker.position); d.line.scale.y = Math.max(0.001, d.marker.position.y); d.line.material.opacity = look.dark ? 0.12 : 0.4;
     if (dots && look.info) trailDots(d, t);
+    if (d.goal && x.target) { const g = tv(...x.target); d.goal.children[1].position.copy(g); lineTo(d.goal.children[0], d.marker.position, g); }
   }
-  for (const g of [fleet, stations, axes]) g.children.forEach(s => {
+  for (const g of [fleet, stations, axes, flyGroup]) g.children.forEach(s => {
     if (!s.isSprite) return;
     const size = s.userData.size * Math.max(0.6, s.position.distanceTo(head) * 0.6); s.scale.set(size * 512 / 96, size, 1);
   });
@@ -607,6 +932,7 @@ function connect() {
     applyScene();
     if (cfg.room_rev && cfg.room_rev !== roomRev) loadRoom(cfg.room_rev);
   });
+  live.addEventListener('control', e => { control = JSON.parse(e.data); if (!control.allowed) flyEnd(); applyScene(); });
   live.addEventListener('drones', e => { linkAt = performance.now(); onDrones(JSON.parse(e.data)); });
 }
 connect();
@@ -633,7 +959,7 @@ $('vr').addEventListener('click', async () => {
     camera.position.set(0, 1.65, 0); camera.rotation.set(0, 0, 0);
     hasPassthrough = kind === 'immersive-ar'; passthrough = false;
     session.addEventListener('end', () => {
-      startPending = false; hasPassthrough = passthrough = false; anchor = null; aiming = null; ring.visible = arc.visible = false;
+      flyEnd(); startPending = false; hasPassthrough = passthrough = false; anchor = null; aiming = null; ring.visible = arc.visible = false;
       camera.position.set(0, 1.65, 0); camera.rotation.set(0, 0, 0); rig.rotation.set(0, 0, 0); alignText = ''; setMode('free'); goStart(); $('ui').hidden = false;
     });
     await renderer.xr.setSession(session);

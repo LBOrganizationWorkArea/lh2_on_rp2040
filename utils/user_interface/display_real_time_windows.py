@@ -9,6 +9,7 @@ import math
 import os
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import threading
@@ -31,6 +32,7 @@ except ImportError as _error:  # numpy missing or capture_lh2.py not found
 
 if _HERE not in sys.path:   # the embedded Python of the desktop app does not add the script's folder
     sys.path.insert(0, _HERE)
+from quest_control import FlightControl
 from quest_server import MAX_FILE as QUEST_MAX_FILE, QuestServer
 
 STEP_NAMES = ("origin", "x_axis", "sweep")
@@ -984,16 +986,21 @@ class TrackRecorder:
         os.remove(self._path(name))
 
 
-def station_area(margin=0.3):
-    """Rectangle of the room the stations cover [xmin, xmax, ymin, ymax]: between the calibrated
-    stations (bs_poses_cal.h origins), shrunk by `margin`; None without a pose header."""
+def station_origins():
+    """Positions of the calibrated stations in the room (bs_poses_cal.h)."""
     if not FIRMWARE_POSES:
-        return None
+        return []
     import re
     with open(FIRMWARE_POSES, encoding="utf-8", errors="replace") as stream:
         origins = [tuple(float(v) for v in m.groups()) for m in
                    re.finditer(r"\.origin\s*=\s*\{\s*([-0-9.eE+]+)f?\s*,\s*([-0-9.eE+]+)f?\s*,\s*([-0-9.eE+]+)f?", stream.read())]
-    origins = [o for o in origins if any(o)]
+    return [o for o in origins if any(o)]
+
+
+def station_area(margin=0.3):
+    """Rectangle of the room the stations cover [xmin, xmax, ymin, ymax]: between the calibrated
+    stations (bs_poses_cal.h origins), shrunk by `margin`; None without a pose header."""
+    origins = station_origins()
     if len(origins) < 2:
         return None
     xs, ys = [o[0] for o in origins], [o[1] for o in origins]
@@ -3014,8 +3021,11 @@ class SwarmClient:
         out = {"id": uav_id, "sysid": data.get("sysid"), "connected": bool(data.get("connected")),
                "armed": data.get("armed"), "mode": data.get("mode"), "voltage": data.get("voltage"),
                "battery": data.get("battery"), "errors": data.get("errors") or [], "light": data.get("light"),
-               "show": data.get("show"), "pos": None, "ekf_pos": None, "roll": None, "pitch": None,
-               "ekf_ok": None, "ekf_err": None, "vis": None, "stations": None}
+               "show": data.get("show"), "cmd": data.get("cmd"), "override": data.get("override"), "pos": None, "ekf_pos": None, "roll": None, "pitch": None,
+               "ekf_ok": None, "ekf_err": None, "vis": None, "stations": None, "rx": None}
+        lr = (data.get("tunnel") or {}).get("LR")
+        if lr and (lr.get("age") or 99) < 3:
+            out["rx"] = parse_lh2_rx(bytes.fromhex(lr.get("hex") or ""))
         odo = data.get("odometry")
         if odo and odo.get("frame") == 20 and None not in (odo.get("x"), odo.get("y"), odo.get("z")):
             north, east = float(odo["x"]), float(odo["y"])
@@ -3060,6 +3070,18 @@ class SwarmClient:
             return {"server": self.url, "connected": live, "error": None if live else self.error,
                     "drones": sorted(drones, key=lambda d: str(d["id"]))}
 
+    def command(self, uav_id, request):
+        """Sends X-LH2-CMD (take-off, goto, hold, land, led) and returns its number: the outcome follows in
+        "cmd" of the drone's state. RuntimeError with the server's reason if it refuses."""
+        with self.lock:
+            url = self.url
+        if not url:
+            raise ValueError("not connected to a Skybrush Server")
+        body = self._request(url, {"type": "X-LH2-CMD", "id": uav_id, **request})
+        if body.get("type") == "ACK-NAK" or "seq" not in body:
+            raise RuntimeError(body.get("reason") or "the Skybrush Server does not know X-LH2-CMD: update the INDOOR version")
+        return body["seq"]
+
     def identify(self, uav_id, seconds=3.0):
         """Flashes the drone's show LED white (X-ESC-LED of the esc_telemetry extension)."""
         with self.lock:
@@ -3073,6 +3095,21 @@ class SwarmClient:
         if (body.get("error") or {}).get(uav_id):
             raise RuntimeError(body["error"][uav_id])
         return body
+
+
+LH2_STATIONS = ("BS4", "BS10", "BS0", "BS1")             # station index -> name (angle_decoder.h)
+
+
+def parse_lh2_rx(data):
+    """TUNNEL "LR" of the Pico (receiver statistics of the last second, mavlink_send_lh2_rx): core 1 load, angle
+    pairs per station, per sensor captured / decoded / lost light pulses. None if it is not one."""
+    if len(data) < 76 or data[:2] != b"LR" or data[2] not in (1, 2):
+        return None
+    sensors = []
+    for k in range(4):
+        cap, dec, _bad, _short, lost, cfg, _ok, _wrong = struct.unpack_from("<8H", data, 12 + 16 * k)
+        sensors.append({"cap": cap, "dec": dec, "lost": lost, "cfg_ok": cfg == 0x392B})
+    return {"load": data[3], "pairs": list(struct.unpack_from("<4H", data, 4)), "sensors": sensors}
 
 
 def make_handler(state, capture, ootx, fc, mission, track, logtimer, swarm=None, quest=None):
@@ -3209,6 +3246,8 @@ def make_handler(state, capture, ootx, fc, mission, track, logtimer, swarm=None,
                     quest.start()
                 elif action == "stop":
                     quest.stop()
+                elif action == "control":                # flying from the headset: allowed or not, and the limits
+                    quest.control.configure(json.loads(body))
                 elif action == "scene":
                     quest.set_scene(json.loads(body))
                 elif action == "file":
@@ -3389,7 +3428,7 @@ def main():
     receiver.start()
 
     swarm = SwarmClient()
-    quest = QuestServer(state, fc, swarm, os.path.join(DATA_DIR, "quest"))
+    quest = QuestServer(state, fc, swarm, os.path.join(DATA_DIR, "quest"), FlightControl(swarm, world_to_ned, station_origins()))
     server = ThreadingHTTPServer(("127.0.0.1", args.http_port),
                                  make_handler(state, capture, ootx, fc, mission, track, logtimer, swarm, quest))
     print(f"HTTP API: http://127.0.0.1:{args.http_port}/api/odometry")
