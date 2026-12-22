@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>BS Pose Editor</title>
+<title>LightHouse Studio</title>
 <style>
 * { box-sizing: border-box; margin: 0; padding: 0; }
 body {
@@ -19,7 +19,7 @@ body {
 button, input, select, textarea { font-family: inherit; }
 [hidden] { display: none !important; }
 .tb-btn { white-space: nowrap; }
-@media (max-width: 1000px) { .tb-btn .lb { display: none; } .odo-row .val { font-size: 30px; min-width: 100px; } }
+@media (max-width: 1000px) { .tb-btn .lb { display: none; } }
 .tb-btn {
   height: 34px; min-width: 38px; padding: 0 10px; display: flex; align-items: center; gap: 6px;
   background: transparent; border: 1px solid transparent; border-radius: 6px;
@@ -29,13 +29,6 @@ button, input, select, textarea { font-family: inherit; }
 .tb-btn:hover { background: #2a2a2a; color: #fff; }
 .tb-btn.open { background: #18313a; border-color: #2c5968; color: #8adcf0; }
 .tb-spacer { flex: 1; }
-.mode-switch { display: flex; border: 1px solid #3a3a3a; border-radius: 7px; overflow: hidden; margin-right: 10px; flex: none; }
-.mode-switch button { background: #1e1e1e; color: #aaa; border: none; padding: 7px 12px; font-size: 13px; cursor: pointer; white-space: nowrap; }
-.mode-switch button + button { border-left: 1px solid #3a3a3a; }
-.mode-switch button.on[data-mode=sandbox] { background: #2c4a2f; color: #fff; font-weight: 600; }
-.mode-switch button.on[data-mode=mesh] { background: #5a4420; color: #fff; font-weight: 600; }
-.mode-switch button.on[data-mode=calib] { background: #1f4f7a; color: #fff; font-weight: 600; }
-.tb-btn.mode-hidden { display: none; }
 #right-col { position: absolute; top: 12px; right: 14px; z-index: 5; pointer-events: none;
   display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
 /* Calibration mode: the calibration panel, and under it only battery / mode / hold */
@@ -72,9 +65,6 @@ body[data-mode=mesh] #fit-view { display: none; }
 #gizmo-bar b { color: #fff; margin-right: 4px; }
 #gizmo-bar button { background: #262626; border: 1px solid #444; color: #ccc; border-radius: 5px; padding: 5px 10px; font-size: 13px; cursor: pointer; }
 #gizmo-bar button.on { background: #2f5f8a; border-color: #4f8fca; color: #fff; }
-#fit-view { position: absolute; right: 14px; bottom: 14px; z-index: 5; background: rgba(24,24,24,0.9); color: #ccc;
-  border: 1px solid #555; border-radius: 6px; padding: 6px 10px; font-size: 13px; cursor: pointer; }
-#fit-view:hover { background: #2a2a2a; color: #fff; }
 #hud-wrap { position: absolute; right: 14px; bottom: 52px; z-index: 5; width: min(400px, 44vw); aspect-ratio: 4 / 3;
   border: 1px solid #2c5968; border-radius: 8px; overflow: hidden; background: #111; display: none; }
 #hud-wrap.show { display: block; }
@@ -82,31 +72,8 @@ body[data-mode=mesh] #fit-view { display: none; }
 #hud-close { position: absolute; top: 2px; right: 4px; background: none; border: none; color: #fff; font-size: 15px;
   cursor: pointer; text-shadow: 0 0 3px #000; opacity: .6; padding: 0 3px; }
 #hud-close:hover { opacity: 1; }
-#fc-params-card .row input { width: 90px; }
-#fc-params-card .pname { width: 128px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; color: #ddd; }
 #lt-status { font-size: 15px; color: #ddd; font-weight: 600; min-height: 20px; }
 #lt-status.logging { color: #ff6b6b; } #lt-status.waiting { color: #ffcc44; } #lt-status.done { color: #5adf7a; }
-#lt-card .row input { width: 90px; }
-#lt-card .pname { width: 128px; font-size: 12px; color: #ddd; }
-#fc-param-status { font-size: 12px; color: #9ab; min-height: 16px; white-space: pre-wrap; }
-#mis-table { width: 100%; border-collapse: collapse; font-size: 12px; }
-#mis-table th { color: #8aa; font-weight: normal; text-align: left; padding: 2px 3px; }
-#mis-table td { padding: 2px 3px; }
-#mis-table input { width: 64px; }
-#mis-table input.yaw { width: 52px; }
-#mis-table tr.bad input { border-color: #c44; color: #ff8a8a; }
-#mis-table tr.cur td:first-child { color: #ffcc44; font-weight: bold; }
-#mis-table button { padding: 2px 7px; }
-#mis-checks div { font-size: 12px; line-height: 1.6; }
-#mis-checks .ok { color: #6fdc8c; } #mis-checks .no { color: #ff8a8a; }
-#mis-start { background: #2c6b3a; border-color: #3f9a53; color: #fff; font-weight: 600; }
-#mis-start:disabled { background: #2a2a2a; border-color: #444; color: #777; }
-#mis-launch { background: #b8641c; border: 1px solid #e08a3a; color: #fff; font-weight: 700; font-size: 14px; padding: 10px; border-radius: 5px; cursor: pointer; }
-#mis-launch:disabled { background: #2a2a2a; border-color: #444; color: #777; cursor: default; }
-#mis-launch[data-armed] { background: #d0302a; border-color: #ff6b6b; }
-#mis-checks .sub { color: #8aa; font-size: 11px; margin-top: 4px; }
-#mis-stop { background: #8a2c2c; border-color: #c44; color: #fff; font-weight: 600; }
-#mis-status { font-size: 13px; color: #ddd; }
 .bs-card.selected { border-color: #4f8fca; box-shadow: 0 0 0 1px #4f8fca inset; }
 #conn-dot { width: 9px; height: 9px; border-radius: 50%; background: #666; flex: none; }
 #conn-dot.live { background: #5adf7a; box-shadow: 0 0 6px #5adf7a; }
@@ -187,13 +154,6 @@ h1 { font-size: 14px; color: #fff; letter-spacing: 1px; }
 }
 #add-btn:hover, #copy-btn:hover, #meas-btn:hover { background: #23472e; }
 #meas-btn.active { background: #382d1b; border-color: #7a6a38; color: #dfc17a; }
-#coverage-btn, #apply-layout-btn {
-  background: #18313a; border: 1px solid #2c5968; color: #8adcf0;
-  border-radius: 4px; font: inherit; font-size: 13px; padding: 8px; cursor: pointer; text-align: center;
-}
-#coverage-btn:hover, #apply-layout-btn:hover:not(:disabled) { background: #214653; }
-#apply-layout-btn:disabled { opacity: 0.4; cursor: default; }
-#coverage-info { font-size: 12px; color: #a9c9d0; line-height: 1.5; white-space: pre-line; }
 .cov-btn { background: #18313a; border: 1px solid #2c5968; color: #8adcf0; border-radius: 4px; font: inherit;
   font-size: 13px; padding: 6px 8px; cursor: pointer; text-align: center; }
 .cov-btn:hover { background: #214653; }
@@ -223,11 +183,6 @@ h1 { font-size: 14px; color: #fff; letter-spacing: 1px; }
 #tracking-card .tracking-field { width: 68px; flex: none; }
 #meas-info { font-size: 11px; color: #dfc17a; background: #252218; border: 1px solid #3d3520; padding: 5px; border-radius: 3px; display: none; }
 #code-wrap { flex: none; display: flex; flex-direction: column; gap: 4px; }
-#code-out {
-  background: #121212; border: 1px solid #2a2a2a; border-radius: 3px;
-  color: #9ffd90; font-family: ui-monospace, Consolas, 'Courier New', monospace; font-size: 11px; padding: 6px;
-  width: 100%; height: 200px; resize: vertical; white-space: pre; overflow: auto;
-}
 #warn { font-size: 12px; color: #e4b960; display: none; }
 #sec-calib input[type=text], #sec-calib input[type=number], #sec-calib select {
   min-width: 0; flex: 1; background: #141414; border: 1px solid #484848;
@@ -252,9 +207,9 @@ h1 { font-size: 14px; color: #fff; letter-spacing: 1px; }
 #fleet-mode { margin: 0 0 8px; }
 #fleet-mode button { flex: 1; border: none; border-radius: 0; background: #1e1e1e; color: #aaa; padding: 7px; }
 #fleet-mode button.on { background: #2f5f8a; color: #fff; font-weight: 600; }
-body[data-fleet="swarm"] #tracking-card, body[data-fleet="swarm"] #fc-params-card,
+body[data-fleet="swarm"] #tracking-card,
 body[data-fleet="swarm"]:not([data-mode=calib]) #odo,
-body[data-fleet="swarm"] #lt-card, body[data-fleet="swarm"] #hud-wrap { display: none !important; }
+body[data-fleet="swarm"] #hud-wrap { display: none !important; }
 body:not([data-fleet="swarm"]) #swarm-card { display: none; }
 #swarm-list { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
 .sw-row { border: 1px solid #333; border-left: 4px solid var(--c); border-radius: 6px; padding: 5px 7px;
@@ -399,38 +354,124 @@ body:not([data-fleet="swarm"]) #swarm-card { display: none; }
 #trk-c-hist { height: 100%; min-height: 300px; }
 .trk-card .cal-metrics td { padding: 3px 6px 3px 0; }
 @media (max-width: 1100px) { .trk-grid { grid-template-columns: 1fr; } }
+/* ── Show: music -> drone show ── */
+#panel[data-sec=show] { width: 390px; }
+#sh-pipe { display: flex; flex-wrap: wrap; gap: 3px; align-items: center; font-size: 11px; color: #777; }
+#sh-pipe span { border: 1px solid #3a3a3a; border-radius: 10px; padding: 2px 7px; background: #1c1c1c; }
+#sh-pipe span.run { border-color: #d9b23a; color: #ffe08a; background: #3a3010; }
+#sh-pipe span.ok { border-color: #3f8f5a; color: #9fe8b5; }
+#sh-pipe span.bad { border-color: #a04040; color: #ff9a9a; }
+#sec-show .sh-h { font-size: 11px; color: #8a8a8a; letter-spacing: .5px; font-weight: 600; }
+#sec-show button { background: #262626; border: 1px solid #444; color: #ccc; border-radius: 5px; padding: 6px 8px; font-size: 12px; cursor: pointer; }
+#sec-show button:hover:not(:disabled) { background: #333; color: #fff; }
+#sec-show button:disabled { color: #666; cursor: default; }
+#sec-show button.main { background: #2f5f8a; border-color: #4f8fca; color: #fff; }
+#sh-drop { border: 1px dashed #555; border-radius: 6px; padding: 10px; text-align: center; font-size: 12px; color: #9a9a9a; }
+#sh-drop.over { border-color: #4f8fca; background: #1d2a36; color: #fff; }
+.sh-song { display: flex; gap: 6px; align-items: center; font-size: 12px; padding: 4px 0; border-bottom: 1px solid #2c2c2c; }
+.sh-song .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #ddd; }
+.sh-song .in { color: #8a8a8a; white-space: nowrap; }
+#sec-show .sh-song button { padding: 1px 6px; font-size: 11px; }
+#sh-drones { margin: 2px 0; }
+#sh-drones button { flex: 1; border: none; border-radius: 0; background: #1e1e1e; color: #aaa; padding: 7px; }
+#sh-drones button.on { background: #2f5f8a; color: #fff; font-weight: 600; }
+.sh-sl { display: grid; grid-template-columns: 62px 1fr 44px; gap: 6px; align-items: center; font-size: 12px; color: #9a9a9a; }
+.sh-sl small { color: #666; font-size: 10px; display: flex; justify-content: space-between; grid-column: 2; margin-top: -6px; }
+.sh-sl b { color: #ddd; font-weight: 400; text-align: right; }
+#sh-checks { font-size: 12px; display: grid; grid-template-columns: 1fr auto auto; gap: 2px 8px; }
+#sh-checks .ok { color: #6fdc8c; } #sh-checks .bad { color: #ff8a8a; font-weight: 600; } #sh-checks .v { color: #ccc; text-align: right; }
+#sh-status.bad { color: #ff8a8a; }
+#show-bar { position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 7; display: none; flex-direction: column; gap: 4px;
+  background: rgba(20,20,20,0.94); border: 1px solid #444; border-radius: 8px; padding: 6px 8px; font-size: 12px; color: #ccc; }
+body.show-bar-on #show-bar { display: flex; }
+body.show-bar-on #mesh-bar, body.show-bar-on #gizmo-bar { bottom: 176px; }
+#show-bar .top { display: flex; gap: 8px; align-items: center; }
+#show-bar button { background: #262626; border: 1px solid #444; color: #ddd; border-radius: 5px; padding: 3px 10px; font-size: 13px; cursor: pointer; }
+#show-bar button.on { background: #2f5f8a; border-color: #4f8fca; color: #fff; }
+#show-bar label { cursor: pointer; white-space: nowrap; }
+#sh-time { font-variant-numeric: tabular-nums; color: #fff; min-width: 92px; }
+#sh-now { flex: 1; color: #ffe08a; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#sh-tl { width: 100%; height: 132px; display: block; cursor: pointer; }
+#sh-fig-menu { position: absolute; z-index: 30; background: #202020; border: 1px solid #555; border-radius: 6px; padding: 4px; display: none;
+  font-size: 12px; max-width: 330px; box-shadow: 0 4px 16px rgba(0,0,0,.5); }
+#sh-fig-menu div { padding: 4px 8px; border-radius: 4px; cursor: pointer; color: #ddd; }
+#sh-fig-menu div:hover { background: #2f5f8a; color: #fff; }
+#sh-fig-menu div i { color: #8a8a8a; font-style: normal; font-size: 11px; display: block; }
+#sh-fig-menu div.cur { border-left: 3px solid #d9b23a; }
+#sh-fig-menu .t { color: #8a8a8a; cursor: default; font-size: 11px; } #sh-fig-menu .t:hover { background: none; color: #8a8a8a; }
+
+/* ── areas (top bar), pages of the area (second bar), connection pill ── */
+#topbar h1 { font-size: 15px; font-weight: 600; letter-spacing: .3px; color: #eee; }
+#topbar h1 .logo { color: #4fc3f7; }
+#areas { display: flex; gap: 2px; background: #161616; border: 1px solid #333; border-radius: 8px; padding: 2px; }
+#areas button { background: transparent; border: none; color: #aaa; font: inherit; font-size: 13px; padding: 6px 14px; border-radius: 6px;
+  cursor: pointer; display: flex; gap: 6px; align-items: center; white-space: nowrap; }
+#areas button:hover { color: #fff; background: #242424; }
+#areas button.on { background: #2f5f8a; color: #fff; font-weight: 600; }
+#areas .ic { font-size: 15px; }
+#subbar { height: 38px; flex: none; display: flex; align-items: center; gap: 2px; padding: 0 10px; background: #1a1a1a; border-bottom: 1px solid #2c2c2c; z-index: 19; }
+#subbar .tb-btn { height: 30px; font-size: 12.5px; }
+#subbar .tb-btn .ic { font-size: 15px; }
+#subbar .tool { color: #9a9a9a; }
+#conn-pill { display: flex; align-items: center; gap: 7px; font-size: 12px; color: #9a9a9a; border: 1px solid #333; border-radius: 14px; padding: 4px 10px; margin-right: 4px; white-space: nowrap; }
+#conn-pill.live { color: #9fe8b5; border-color: #2e6b45; }
+#conn-pill.wait { color: #ffe08a; border-color: #6b5a20; }
+.help-areas p { margin: 0 0 8px; }
+#sec-mesh .bs-card[data-part] { display: none; }
+#panel[data-part=model] #sec-mesh .bs-card[data-part=model], #panel[data-part=origin] #sec-mesh .bs-card[data-part=origin],
+#panel[data-part=dark] #sec-mesh .bs-card[data-part=dark], #panel[data-part=vr] #sec-mesh .bs-card[data-part=vr],
+#panel[data-part=""] #sec-mesh .bs-card[data-part] { display: block; }
+/* telemetry only while a drone is connected; smaller numbers */
+body:not(.odo-on) #odo, body:not(.odo-on) #vis, body:not(.odo-on) #hud-wrap { display: none !important; }
+#odo { padding: 8px 12px; }
+.odo-row .ax { font-size: 15px; width: 18px; }
+.odo-row .val { font-size: 26px; min-width: 96px; }
+.odo-row .un { font-size: 13px; }
+#odo-fc .odo-row .val { font-size: 20px; }
+#odo-hold .odo-row .val { font-size: 26px; }
+body.show-bar-on #hud-wrap { bottom: 190px; }
+@media (max-width: 1250px) { #areas button { padding: 6px 9px; } #subbar .tb-btn .lb { display: none; } }
 </style>
 </head>
 <body>
 
 <div id="topbar">
-  <h1>BS Pose Editor</h1>
-  <div class="mode-switch" role="tablist" aria-label="3D view mode">
-    <button data-mode="sandbox" title="Plan the system: add base stations, move and rotate them, check coverage">🧱 Sandbox</button>
-    <button data-mode="calib" title="Calibrate: the 3D view starts empty and fills in as the calibration progresses">🧭 Calibration</button>
-    <button data-mode="mesh" title="See the drones live inside the 3D scan of the room">🏢 3D room</button>
-  </div>
-  <button class="tb-btn" data-sec="drone" title="Drone connection / ODOMETRY"><span class="ic">📡</span><span class="lb">Drone</span></button>
-  <button class="tb-btn" data-sec="bs" data-modes="sandbox" title="Base stations: position and orientation"><span class="ic">🗼</span><span class="lb">Base stations</span></button>
-  <button class="tb-btn" data-sec="room" title="Room and colors"><span class="ic">🏠</span><span class="lb">Room</span></button>
-  <button class="tb-btn" data-sec="fov" data-modes="sandbox" title="Field of view and range"><span class="ic">🔭</span><span class="lb">FOV</span></button>
-  <button class="tb-btn" data-sec="overlap" data-modes="sandbox" title="Overlap analysis"><span class="ic">🎯</span><span class="lb">Overlap</span></button>
-  <button class="tb-btn" data-sec="meas" title="Measure tool"><span class="ic">📏</span><span class="lb">Measure</span></button>
-  <button class="tb-btn" data-sec="code" data-modes="sandbox" title="C code for bs_poses_cal.h"><span class="ic">&lt;/&gt;</span><span class="lb">Code</span></button>
-  <button class="tb-btn" data-sec="calib" data-modes="calib" title="Auto-calibration capture"><span class="ic">🧭</span><span class="lb">Calib</span></button>
-  <button class="tb-btn" data-sec="mesh" data-modes="mesh" title="3D model of the room: file, origin, look"><span class="ic">🏢</span><span class="lb">Model</span></button>
-  <button class="tb-btn" data-sec="mission" title="Automatic mission: fly a list of room points in GUIDED"><span class="ic">🛫</span><span class="lb">Mission</span></button>
-  <button class="tb-btn" data-sec="track" title="Flight log: record the path and study how still the drone holds a point"><span class="ic">📈</span><span class="lb">Track</span></button>
-  <button class="tb-btn" data-sec="help" title="Help"><span class="ic">❓</span></button>
+  <h1><span class="logo">◆</span> LightHouse Studio</h1>
+  <nav id="areas" aria-label="Areas">
+    <button type="button" data-area="setup" title="Plan the base stations, the room and the coverage"><span class="ic">🗼</span>Setup</button>
+    <button type="button" data-area="calib" title="Calibrate the base stations with the drone"><span class="ic">🧭</span>Calibration</button>
+    <button type="button" data-area="flight" title="Connect to the drone(s), watch them fly, record and study a flight"><span class="ic">🚁</span>Flight</button>
+    <button type="button" data-area="room3d" title="The drones inside the 3D scan of the room, dark mode, Meta Quest"><span class="ic">🏢</span>3D room</button>
+    <button type="button" data-area="show" title="Music → drone show: movement and lights made from the songs"><span class="ic">🎵</span>Show</button>
+  </nav>
   <div class="tb-spacer"></div>
-  <div id="conn-dot" title="Connection status"></div>
+  <div id="conn-pill" title="Drone link (Flight → Connection)"><div id="conn-dot"></div><span id="conn-text">No drone</span></div>
+  <button class="tb-btn" data-sec="help" data-area="*" title="How the app is organised"><span class="ic">❓</span></button>
+</div>
+<div id="subbar">
+  <button class="tb-btn" data-sec="bs" data-area="setup" title="Base stations: position and orientation, saved layouts"><span class="ic">🗼</span><span class="lb">Base stations</span></button>
+  <button class="tb-btn" data-sec="room" data-area="setup" title="Size and colours of the room"><span class="ic">🏠</span><span class="lb">Room</span></button>
+  <button class="tb-btn" data-sec="fov" data-area="setup" title="Field of view and range of the stations"><span class="ic">🔭</span><span class="lb">Field of view</span></button>
+  <button class="tb-btn" data-sec="overlap" data-area="setup" title="How many stations see each point of the flight area"><span class="ic">🎯</span><span class="lb">Coverage</span></button>
+  <button class="tb-btn" data-sec="calib" data-area="calib" title="Step-by-step calibration, quality check, factory calibration (OOTX)"><span class="ic">🧭</span><span class="lb">Calibration</span></button>
+  <button class="tb-btn" data-sec="drone" data-area="calib flight" title="Link to one drone (UDP bridge) or to a Skybrush swarm"><span class="ic">📡</span><span class="lb">Connection</span></button>
+  <button class="tb-btn" data-sec="track" data-area="flight" title="Record a flight and study how still the drone holds a point"><span class="ic">📈</span><span class="lb">Flight log</span></button>
+  <button class="tb-btn" data-sec="mesh" data-part="model" data-area="room3d" title="Load the 3D model of the room and set its look"><span class="ic">🏢</span><span class="lb">Model</span></button>
+  <button class="tb-btn" data-sec="mesh" data-part="origin" data-area="room3d" title="Place the model on the lighthouse origin"><span class="ic">📍</span><span class="lb">Origin</span></button>
+  <button class="tb-btn" data-sec="mesh" data-part="dark" data-area="room3d" title="Dark room lit by the drones"><span class="ic">🌙</span><span class="lb">Dark</span></button>
+  <button class="tb-btn" data-sec="mesh" data-part="vr" data-area="room3d" title="The room on a Meta Quest 3, flying from the headset"><span class="ic">🥽</span><span class="lb">Meta Quest</span></button>
+  <button class="tb-btn" data-sec="show" data-area="show" title="Songs, options, checks and export of the show"><span class="ic">🎵</span><span class="lb">Show</span></button>
+  <div class="tb-spacer"></div>
+  <button class="tb-btn tool" data-sec="meas" data-area="setup calib flight room3d show" title="Measure a distance in the 3D view"><span class="ic">📏</span><span class="lb">Measure</span></button>
+  <button id="fit-view" class="tb-btn tool" type="button" title="Frame the base stations and the floor marks"><span class="ic">⤢</span><span class="lb">Fit view</span></button>
+</div>
 </div>
 
 <div id="main">
 <div id="panel">
   <div class="sec" id="sec-drone">
-    <div class="sec-title">DRONE · MAVLINK ODOMETRY</div>
-    <div class="cal-mode" id="fleet-mode" title="One drone: direct UDP link to one drone (calibration, missions, parameters). Swarm: every drone of a Skybrush Server INDOOR">
+    <div class="sec-title">CONNECTION</div>
+    <div class="cal-mode" id="fleet-mode" title="One drone: direct UDP link to one drone (calibration, flight log). Swarm: every drone of a Skybrush Server INDOOR">
       <button id="fleet-one" class="on" type="button">One drone</button>
       <button id="fleet-swarm" type="button">Swarm</button>
     </div>
@@ -444,7 +485,7 @@ body:not([data-fleet="swarm"]) #swarm-card { display: none; }
       <div id="swarm-status" class="hint">Disconnected</div>
       <div id="swarm-list"></div>
       <div class="hint">The drones send to the Skybrush Server, not to this PC: start the INDOOR server and Skybrush Live as for
-        a show. Click a drone to see its sensors; ⚑ flashes its LED white. Missions, parameters and calibration: One drone.</div>
+        a show. Click a drone to see its sensors; ⚑ flashes its LED white. Calibration and flight log: One drone.</div>
     </div>
     <div id="tracking-card" class="bs-card">
     <div class="grp-lbl">DRONE · MAVLINK ODOMETRY</div>
@@ -465,14 +506,14 @@ body:not([data-fleet="swarm"]) #swarm-card { display: none; }
       <div class="lbl" style="width:62px;">PC port</div>
       <input id="track-listen" class="tracking-field" type="number" value="14550" min="1" max="65535">
     </div>
-    <div class="row" id="relay-row" title="display_real_time_windows.py on this PC (avvia.bat). Also used by the Calib tab.">
+    <div class="row" id="relay-row" title="display_real_time_windows.py on this PC (avvia.bat). Also used by Calibration.">
       <div class="lbl" style="width:62px;">Bridge</div>
       <input id="relay-url" type="text" autocomplete="off" value="http://127.0.0.1:8051/api/odometry" spellcheck="false">
     </div>
     <div class="row">
       <button id="track-connect-btn" type="button" style="flex:1;">Connect</button>
     </div>
-    <div class="hint">One connection for the whole editor: the Calib tab uses the same drone IP and bridge.</div>
+    <div class="hint">One connection for the whole editor: Calibration uses the same drone IP and bridge.</div>
     <label class="row" style="gap:6px;cursor:pointer;" title="Mission Planner-style HUD of the flight controller (UDP bridge link only)">
       <input id="hud-show" type="checkbox" checked> Show HUD</label>
     <label class="row" style="gap:6px;cursor:pointer;" title="Panel with how well each of the 4 sensors is seen by each station (UDP bridge link only)">
@@ -486,41 +527,9 @@ body:not([data-fleet="swarm"]) #swarm-card { display: none; }
       <button id="trail-clear" type="button">Clear</button>
     </div>
   </div>
-  <div id="fc-params-card" class="bs-card">
-    <div class="grp-lbl">EXTNAV PARAMETERS · ARDUPILOT</div>
-    <div class="row" title="Delay of the external-navigation data relative to the IMU [ms]: how old our position is when it reaches the flight controller (0..250).">
-      <div class="pname">VISO_DELAY_MS</div><input id="fc-p-VISO_DELAY_MS" type="number" step="1" min="0" max="250"><div class="lbl">ms</div></div>
-    <div class="row" title="Position noise of the external navigation [m] (0.1..10): lower = the EKF follows our position more closely.">
-      <div class="pname">VISO_POS_M_NSE</div><input id="fc-p-VISO_POS_M_NSE" type="number" step="0.01" min="0.01" max="10" title="ArduPilot documents 0.1–10 m but accepts lower values (e.g. 0.05)"><div class="lbl">m</div></div>
-    <div class="row" title="Descent speed of LAND mode (the touch-down of the mission landing) [cm/s], 30..200">
-      <div class="pname">LAND_SPEED</div><input id="fc-p-LAND_SPEED" type="number" step="5" min="30" max="200"><div class="lbl">cm/s</div></div>
-    <div class="row">
-      <button id="fc-param-read" type="button" style="flex:1;">Read</button>
-      <button id="fc-param-write" type="button" style="flex:1;" disabled>Write changes</button>
-    </div>
-    <div id="fc-param-status">Connect over the UDP bridge, then Read.</div>
-    <div class="hint">Written straight to the flight controller (stored in its flash), no reboot needed.</div>
-  </div>
-  <div id="lt-card" class="bs-card">
-    <div class="grp-lbl">DELAY-TEST LOG · LOG_DISARMED TIMER</div>
-    <div class="hint">For the VISO_DELAY_MS measurement: start the timer, walk to the flight area, move the drone
-      back and forth. The flight controller logs (LOG_DISARMED = 1) only for that time, then stops by itself.</div>
-    <div class="row" title="Seconds before LOG_DISARMED is set to 1: time to get to the flight area">
-      <div class="pname">Start after</div><input id="lt-delay" type="number" value="15" min="0" max="600" step="5"><div class="lbl">s</div></div>
-    <div class="row" title="How long LOG_DISARMED stays 1 (the back-and-forth movements: 20-60 s are enough)">
-      <div class="pname">Log for</div><input id="lt-duration" type="number" value="40" min="5" max="600" step="5"><div class="lbl">s</div></div>
-    <label class="row" style="gap:6px;cursor:pointer;"><input id="lt-beep" type="checkbox" checked> Beep on this PC (last 3 s of each wait, start, end)</label>
-    <div class="row">
-      <button id="lt-start" type="button" style="flex:1;">▶ Start timer</button>
-      <button id="lt-stop" type="button" style="flex:1;">■ Stop</button>
-    </div>
-    <div id="lt-status">Connect over the UDP bridge.</div>
-    <div class="hint">The timer runs in the bridge: closing this page does not stop it, and LOG_DISARMED goes back to 0
-      even if you are away. Only closing the app while it logs leaves it at 1.</div>
-  </div>
   </div>
   <div class="sec" id="sec-bs">
-    <div class="sec-title">BASE STATIONS · SANDBOX</div>
+    <div class="sec-title">BASE STATIONS</div>
     <div class="bs-card">
       <div class="grp-lbl">LAYOUTS · SAVE / LOAD</div>
       <div class="row"><input id="lay-name" type="text" placeholder="name, e.g. corridor 1.5 m" spellcheck="false">
@@ -538,7 +547,7 @@ body:not([data-fleet="swarm"]) #swarm-card { display: none; }
   <button id="add-btn">+ Add base station</button>
   </div>
   <div class="sec" id="sec-room">
-    <div class="sec-title">ROOM / ENVIRONMENT</div>
+    <div class="sec-title">ROOM</div>
     <!-- Room Card -->
   <div class="bs-card">
     <div class="grp-lbl">ROOM / ENVIRONMENT</div>
@@ -565,9 +574,52 @@ body:not([data-fleet="swarm"]) #swarm-card { display: none; }
     </div>
   </div>
   </div>
-  <div class="sec" id="sec-mesh">
-    <div class="sec-title">3D MODEL OF THE ROOM</div>
+  <div class="sec" id="sec-show">
+    <div class="sec-title">MUSIC → DRONE SHOW</div>
+    <div id="sh-pipe" title="What happens to the songs, as in SwarmGPT — with rules instead of a language model, all on this PC">
+      <span data-st="music">🎵 Music</span>→<span data-st="analysis">〰 Analysis</span>→<span data-st="choreo">💃 Choreography</span>→<span data-st="safety">🛡 Safety filter</span>→<span data-st="show">🚁 Show</span></div>
     <div class="bs-card">
+      <div class="sh-h">1 · SONGS (UP TO 8 MINUTES IN ALL)</div>
+      <div id="sh-drop">Drop songs here or <button id="sh-add" type="button">Add songs…</button></div>
+      <input id="sh-file" type="file" multiple hidden accept="audio/*,.mp3,.wav,.m4a,.flac,.ogg,.opus,.aac,.wma">
+      <div id="sh-songs"></div>
+      <div id="sh-total" class="hint">MP3, WAV, M4A, FLAC, OGG… They play one after the other, 1 s apart; the beats, bars, sections and chords are found here, offline.</div>
+    </div>
+    <div class="bs-card">
+      <div class="sh-h">2 · SHOW</div>
+      <div class="cal-mode" id="sh-drones"><button type="button" data-n="1">1 drone</button><button type="button" data-n="2" class="on">2 drones</button></div>
+      <div class="row"><div class="lbl" style="width:62px;">Lights</div>
+        <select id="sh-style" style="flex:1;" title="Colours of the LEDs: every chord gets its own colour of the palette">
+          <option value="auto">Automatic (from the song)</option><option value="notte">Night — blue, violet, amber</option>
+          <option value="tramonto">Sunset — orange, red, gold</option><option value="festa">Party — red, green, blue, yellow</option>
+          <option value="ghiaccio">Ice — blue, cyan, white</option></select></div>
+      <div class="row" title="Every number is another choreography of the same songs">
+        <div class="lbl" style="width:62px;">Variation</div><input id="sh-seed" type="number" min="1" max="9999" value="1" style="width:64px;">
+        <button id="sh-dice" type="button" style="flex:1;" title="Another choreography (the figures you chose by hand are forgotten)">🎲 New choreography</button></div>
+      <div class="sh-sl" title="How fast the drones move (the speed limits always stay)"><span>Speed</span><input id="sh-speed" type="range" min="0.5" max="1.5" step="0.05" value="1"><b></b><small><span>calmer</span><span>livelier</span></small></div>
+      <div class="sh-sl" title="How wide the figures are"><span>Size</span><input id="sh-size" type="range" min="0.5" max="1.4" step="0.05" value="1"><b></b><small><span>smaller</span><span>wider</span></small></div>
+      <div class="sh-sl" title="Metres added to the height of every figure (3 m stays the top)"><span>Height</span><input id="sh-height" type="range" min="-0.6" max="0.4" step="0.05" value="0"><b></b><small><span>lower</span><span>higher</span></small></div>
+      <div class="row" title="Lighthouse coordinates of the point drone 1 takes off from; drone 2 takes off 1 m further along +X (toward BS10)">
+        <div class="lbl" style="width:62px;">Drone 1 at</div><span class="hint">x</span><input id="sh-ax" type="number" step="0.01" value="-1.08" style="width:62px;">
+        <span class="hint">y</span><input id="sh-ay" type="number" step="0.01" value="0" style="width:62px;"><span class="hint">m</span></div>
+      <div id="sh-status" class="hint">Add a song to start.</div>
+      <div class="hint">Click a figure on the timeline below to choose another one for that phrase.</div>
+    </div>
+    <div class="bs-card">
+      <div class="sh-h">3 · SAFETY CHECKS (ON THE FINISHED FILE)</div>
+      <div id="sh-checks" class="hint">—</div>
+    </div>
+    <div class="bs-card">
+      <div class="sh-h">4 · EXPORT</div>
+      <button id="sh-get-skyc" type="button" class="main" disabled title="Load it in Skybrush Live">⬇ Show for Skybrush Live (.skyc)</button>
+      <div class="row"><button id="sh-get-preview" type="button" style="flex:1;" disabled title="The same show with the music inside, for Skybrush Viewer">⬇ Preview with music</button>
+        <button id="sh-get-wav" type="button" style="flex:1;" disabled title="The music as the show plays it, and play_at.py">⬇ Music + play_at.py</button></div>
+      <div class="hint">Skybrush Live does not play the music: in the PC of the server run <code>python play_at.py 15:30:00 music.wav</code> with the start time set in Live.</div>
+    </div>
+  </div>
+  <div class="sec" id="sec-mesh">
+    <div class="sec-title">3D ROOM</div>
+    <div class="bs-card" data-part="model">
       <div class="grp-lbl" style="display:block;">MODEL</div>
       <div class="row">
         <button id="mesh-load" type="button" style="flex:1;">Load model…</button>
@@ -580,7 +632,7 @@ body:not([data-fleet="swarm"]) #swarm-card { display: none; }
       <label class="row" style="gap:6px;cursor:pointer;" title="Walls and ceiling are not drawn from outside, so you can look into the room"><input id="mesh-cut" type="checkbox" checked> See through walls from outside</label>
       <label class="row" style="gap:6px;cursor:pointer;" title="The stations of the Sandbox, to check the alignment"><input id="mesh-bs" type="checkbox" checked> Show base stations</label>
     </div>
-    <div class="bs-card">
+    <div class="bs-card" data-part="dark">
       <div class="grp-lbl" style="display:block;">DARK · THE DRONES LIGHT THE ROOM</div>
       <label class="row" style="gap:6px;cursor:pointer;" title="The room goes dark and every drone is a lamp that lights walls, floor and objects"><input id="mesh-dark" type="checkbox"> Dark mode</label>
       <div class="row"><div class="lbl" style="width:70px;">Drone light</div><input id="dark-power" type="range" min="0.5" max="30" step="0.5" value="6" style="flex:1"></div>
@@ -591,7 +643,7 @@ body:not([data-fleet="swarm"]) #swarm-card { display: none; }
         <input id="dark-color" type="color" value="#ffe2b8" title="Chosen color (also used with One drone)"></div>
       <label class="row" style="gap:6px;cursor:pointer;" title="Desks and walls stop the light (first 4 drones). Switch it off if the view is slow"><input id="dark-shadows" type="checkbox" checked> Shadows</label>
     </div>
-    <div class="bs-card">
+    <div class="bs-card" data-part="origin">
       <div class="grp-lbl" style="display:block;">ORIGIN</div>
       <div class="row">
         <button id="mesh-pick-origin" type="button" style="flex:1;" title="Click the lighthouse origin on the floor of the model">① Origin</button>
@@ -617,7 +669,7 @@ body:not([data-fleet="swarm"]) #swarm-card { display: none; }
       </div>
       <div class="row"><button id="mesh-preset" type="button" hidden style="flex:1;" title="The origin saved inside the file">Back to the origin in the file</button></div>
     </div>
-    <div class="bs-card">
+    <div class="bs-card" data-part="vr">
       <div class="grp-lbl" style="display:block;">META QUEST · VR</div>
       <div class="row"><button id="quest-toggle" type="button" style="flex:1;" title="The room and the live drones in the headset, over the Wi-Fi">🥽 Start the Quest link</button></div>
       <div id="quest-url" style="font:600 15px ui-monospace,Consolas,monospace;color:#8adcf0;user-select:all;overflow-wrap:anywhere;"></div>
@@ -637,7 +689,7 @@ body:not([data-fleet="swarm"]) #swarm-card { display: none; }
         <div id="quest-fly-status" class="hint" style="white-space:pre-line;"></div>
       </div>
     </div>
-    <div class="hint">The drones are those of the Drone tab (one drone or swarm): connect there, then come back.</div>
+    <div class="hint">The drones are those of Flight → Connection (one drone or swarm): connect there, then come back.</div>
   </div>
   <div class="sec" id="sec-fov">
     <div class="sec-title">FIELD OF VIEW</div>
@@ -657,7 +709,7 @@ body:not([data-fleet="swarm"]) #swarm-card { display: none; }
   </div>
   </div>
   <div class="sec" id="sec-overlap">
-    <div class="sec-title">OVERLAP / PLACEMENT</div>
+    <div class="sec-title">COVERAGE</div>
     <div class="bs-card">
     <div class="grp-lbl">FLIGHT AREA</div>
     <div class="row" title="Corner of the flight area with the smallest X and Y (room coordinates, as the stations)">
@@ -677,7 +729,7 @@ body:not([data-fleet="swarm"]) #swarm-card { display: none; }
       <div class="lbl" title="The sensors on the drone face up: a ray must arrive at least this many degrees above the horizon (flight logs: rays down to 10-20 deg are received)">Min elev °</div>
       <input type="number" id="cov-elev" min="0" max="80" step="1" value="12">
     </div>
-    <div class="hint">Range and field of view come from the FOV tab (measured range ≈ 5 m).</div>
+    <div class="hint">Range and field of view come from Setup → Field of view (measured range ≈ 5 m).</div>
     <label class="row" style="gap:6px;cursor:pointer;font-size:12px;color:#ccc;" title="Recompute while you move or rotate a station, change the room or the area">
       <input id="cov-live" type="checkbox" checked> update while editing</label>
     <button id="cov-run" class="cov-btn" type="button">Analyze coverage</button>
@@ -702,31 +754,11 @@ body:not([data-fleet="swarm"]) #swarm-card { display: none; }
         2 stations = a position, 3+ = margin when a prop or the body hides one.</div>
     </div>
     </div>
-    <div class="bs-card">
-    <div class="grp-lbl">SUGGEST A BETTER SPOT (SAME SHAPE)</div>
-    <div class="row">
-      <div class="lbl" style="width:90px;">Min distance</div>
-      <input type="number" id="min-spacing" min="0.1" step="0.1" value="1.0">
-    </div>
-    <button id="coverage-btn">Search a shift / rotation of the whole layout</button>
-    <button id="apply-layout-btn" disabled>Apply suggested positions</button>
-    <div id="coverage-info">Moves all the stations together (distances kept) to cover the flight area better.</div>
-  </div>
   </div>
   <div class="sec" id="sec-meas">
-    <div class="sec-title">MEASURE TOOL</div>
+    <div class="sec-title">MEASURE</div>
     <button id="meas-btn">📏 Measure tool: OFF</button>
   <div id="meas-info">Click two points in the 3D view to measure.</div>
-  </div>
-  <div class="sec" id="sec-code">
-    <div class="sec-title">C CODE</div>
-    <div id="code-wrap">
-    <div class="grp-lbl">C CODE — bs_poses_cal.h</div>
-    <div id="warn">More than 4 stations &mdash; the firmware supports 4 (NUM_BS in angle_decoder.h).</div>
-    <div class="hint">A plan from the Sandbox. The header to flash comes from Calibration &rarr; Result &rarr; Export header (calibrate_export.py).</div>
-    <textarea id="code-out" readonly spellcheck="false"></textarea>
-    <button id="copy-btn">Copy</button>
-  </div>
   </div>
   <div class="sec" id="sec-calib">
     <div class="sec-title">LIGHTHOUSE CALIBRATION</div>
@@ -744,7 +776,7 @@ body:not([data-fleet="swarm"]) #swarm-card { display: none; }
       <div class="cal-connrow">
         <span class="cal-dot" id="cal-linkdot"></span>
         <span id="cal-linktext">Checking the bridge…</span>
-        <button id="cal-conn-edit" class="cal-link-btn" title="The connection is set in the Drone tab">Drone tab ›</button>
+        <button id="cal-conn-edit" class="cal-link-btn" title="The connection is set in Flight → Connection">Connection ›</button>
       </div>
       <div class="cal-bshead">Base station status
         <i class="cal-info" title="Receiving: the station sees all four sensors of the drone right now.&#10;Calibration: its factory calibration (OOTX) is known (lh2_factory_calibration.json).&#10;Geometry: its position has been calculated in this session.">i</i></div>
@@ -849,145 +881,16 @@ body:not([data-fleet="swarm"]) #swarm-card { display: none; }
       <div id="cal-ootx-saved" class="hint"></div>
     </details>
   </div>
-  <div class="sec" id="sec-mission">
-    <div class="sec-title">MISSION · GUIDED</div>
-    <div class="hint">Points in room coordinates (the X / Y / Z of the ODOMETRY panel). From the ground press <b>INIZIO</b>
-      (it takes off by itself), or take off by hand, switch to <b>GUIDED</b> on the radio and press Start.
-      <b>Any other mode on the radio (Loiter, PosHold) stops the mission at once.</b></div>
-    <div class="bs-card">
-      <div class="grp-lbl">POINTS</div>
-      <div class="row"><div class="lbl" style="width:62px;">Points</div>
-        <select id="mis-frame" style="flex:1;">
-          <option value="relative">relative to where the drone is (dX, dY, dZ)</option>
-          <option value="absolute">room coordinates (X, Y, Z)</option>
-        </select></div>
-      <table id="mis-table"><thead><tr><th>#</th><th id="mis-hx">X m</th><th id="mis-hy">Y m</th><th id="mis-hz">Z m</th><th id="mis-hyaw" title="Heading at the point, counter-clockwise from +X like the Yaw of the ODOMETRY panel (0 = nose toward the 1 m mark). Relative points: turn from the heading at the start (+ = counter-clockwise). Empty = keep the heading it has. The drone turns on the spot first, then flies to the point (points flown through turn on the way).">Yaw °</th><th></th></tr></thead><tbody></tbody></table>
-      <div class="row" style="flex-wrap:wrap;gap:6px;">
-        <button id="mis-add" type="button">+ Point</button>
-        <button id="mis-add-drone" type="button" title="Add where the drone is now">+ Drone position</button>
-        <button id="mis-clear" type="button">Clear</button>
-      </div>
-      <div class="grp-lbl" style="display:block;margin-top:6px;">FIGURE · REPLACES THE LIST, STARTS AND ENDS WHERE THE DRONE IS</div>
-      <div class="row" style="flex-wrap:wrap;gap:6px;">
-        <select id="mis-preset" style="flex:1;min-width:150px;">
-          <optgroup label="Straight lines (stop at each corner)">
-            <option value="line">Forward and back (+X)</option>
-            <option value="square">Square</option>
-            <option value="triangle">Triangle</option>
-            <option value="cross">Cross</option>
-            <option value="star">Star (5 points)</option>
-            <option value="zigzag">Zig-zag (scan a square)</option>
-            <option value="vsquare">Vertical square (up / down)</option>
-            <option value="cube">Cube (square, up, square, down)</option>
-          </optgroup>
-          <optgroup label="Curves (flown without stopping)">
-            <option value="circle">Circle</option>
-            <option value="eight">Figure of eight</option>
-            <option value="spiral">Spiral (flat, outwards)</option>
-            <option value="helix">Helix (rising circle)</option>
-          </optgroup>
-        </select>
-        <button id="mis-make" type="button">Create</button>
-      </div>
-      <div class="row" style="flex-wrap:wrap;gap:6px;">
-        <div class="lbl" title="Side of the square / triangle / zig-zag, diameter of the circle, spiral, helix, star and eight, length of the line">Size</div>
-        <input id="mis-size" type="number" value="0.6" min="0.1" max="3" step="0.1" style="width:64px;"><div class="lbl">m</div>
-        <div class="lbl mis-turns" title="Spiral / helix: number of turns">Turns</div>
-        <input id="mis-turns" class="mis-turns" type="number" value="2" min="1" max="3" step="0.5" style="width:54px;">
-        <div class="lbl mis-rise" title="Helix: height gained per turn; vertical square / cube: height">Rise</div>
-        <input id="mis-rise" class="mis-rise" type="number" value="0.3" min="0.05" max="1" step="0.05" style="width:60px;"><div class="lbl mis-rise">m</div>
-      </div>
-      <div class="hint" id="mis-area">—</div>
-    </div>
-    <div class="bs-card">
-      <div class="grp-lbl">LIMITS · WHERE POINTS MAY GO</div>
-      <div class="row" title="Lowest target height, in room coordinates (Z of the ODOMETRY panel; 0 = the calibration floor)">
-        <div class="lbl" style="width:150px;">Min height</div><input id="mis-zmin" type="number" value="0.4" min="0.15" max="2.5" step="0.05"><div class="lbl">m</div></div>
-      <div class="row" title="Highest target height (Z of the ODOMETRY panel)">
-        <div class="lbl" style="width:150px;">Max height</div><input id="mis-zmax" type="number" value="2.0" min="0.3" max="3" step="0.1"><div class="lbl">m</div></div>
-      <div class="row" title="The allowed floor area is the rectangle between the calibrated base stations, shrunk by this much on every side (near the stations the drone is seen at grazing angles)">
-        <div class="lbl" style="width:150px;">Margin from the stations</div><input id="mis-margin" type="number" value="0.3" min="0" max="1" step="0.05"><div class="lbl">m</div></div>
-      <div class="hint">Heights are the <b>Z</b> of the ODOMETRY panel (0 = calibration floor). With points relative to the drone,
-        a point's height is the drone's Z when it starts + dZ. The dashed rectangle on the floor in 3D is the allowed area.</div>
-    </div>
-    <div class="bs-card">
-      <div class="grp-lbl">SETTINGS</div>
-      <div class="row"><div class="lbl" style="width:120px;" title="Horizontal, climb and descent speed of the moves (sent to ArduPilot after every target)">Speed</div><input id="mis-speed" type="number" value="0.3" min="0.1" max="1" step="0.05"><div class="lbl">m/s</div></div>
-      <div class="row"><div class="lbl" style="width:120px;" title="A point counts as reached within this distance">Arrival radius</div><input id="mis-tol" type="number" value="10" min="3" max="50" step="1"><div class="lbl">cm</div></div>
-      <div class="row"><div class="lbl" style="width:120px;" title="How long to stay once the point is reached (counted from the arrival). Up to 600 s for hover studies: record them in the Track tab.">Hold at each point</div><input id="mis-settle" type="number" value="1" min="0" max="600" step="1"><div class="lbl">s</div></div>
-      <label class="row" style="gap:6px;cursor:pointer;" title="Every point but the last only has to be passed within 15 cm, without holding: curves made of many points are flown smoothly. Ticked automatically for circle, eight, spiral and helix.">
-        <input id="mis-pass" type="checkbox"> Fly through the points without stopping (curves)</label>
-    </div>
-    <label class="row" style="gap:8px;cursor:pointer;align-items:flex-start;" title="The bridge starts the figure by itself when the radio switches INTO GUIDED (armed): no need to press Start. Leaving GUIDED stops it as always.">
-      <input id="mis-auto" type="checkbox" style="margin-top:3px;">
-      <span><b>Start automatically when the radio switches to GUIDED</b><br>
-      <span class="hint">Fly anywhere, switch to GUIDED: the figure runs from that point. Switch back to Loiter / PosHold to stop.</span></span></label>
-    <div class="bs-card">
-      <div class="grp-lbl">TAKE-OFF · INIZIO</div>
-      <div class="row">
-        <div class="lbl" style="width:60px;" title="Height gained by the take-off, from where the drone stands">climb</div><input id="mis-to-climb" type="number" value="1.0" min="0.3" max="2" step="0.1"><div class="lbl">m</div>
-        <div class="lbl" style="width:50px;" title="Hover after the climb, before the first point">hover</div><input id="mis-to-hover" type="number" value="3" min="0" max="10" step="1"><div class="lbl">s</div>
-      </div>
-      <div class="row" title="Stations that must see at least 3 of the 4 sensors before INIZIO takes off. 3 or more = safe height on the ground; with 1-2 the height on the floor may be wrong and jump when the drone lifts off (a lighthouse position is still required: every sensor seen by 2 stations)">
-        <div class="lbl" style="width:150px;">min. stations seeing it</div><input id="mis-minst" type="number" value="1" min="1" max="4" step="1"></div>
-      <div class="hint"><b>INIZIO</b> does everything from the ground: 3 s countdown (Stop cancels), GUIDED, arm, vertical
-        climb, hover, then the points (relative points start from the hover point). Best where 3 or more stations
-        see it (on the floor the height can be wrong and jump at lift-off), keep the radio in hand — any mode change takes over — and stay clear
-        of the propellers. If the take-off fails on the ground it disarms; in the air it hovers.</div>
-    </div>
-    <div class="bs-card">
-      <div class="grp-lbl">LANDING · AT THE END</div>
-      <label class="row" style="gap:6px;cursor:pointer;" title="After the last point: fly at the current height above the landing spot, slow descent, then LAND (ArduPilot touches down and disarms). Only when the mission ends normally.">
-        <input id="mis-land" type="checkbox"> Land at the end</label>
-      <div class="row">
-        <div class="lbl" style="width:150px;">where</div>
-        <select id="mis-land-at" style="flex:1;min-width:0;background:#141414;border:1px solid #444;border-radius:3px;color:#fff;padding:4px;">
-          <option value="home">back home (where it took off)</option>
-          <option value="last">at the last point (straight down)</option>
-          <option value="point">at a point X, Y</option>
-        </select>
-      </div>
-      <div class="row" id="mis-land-pt" title="Landing point in room coordinates (X, Y of the ODOMETRY panel), also for a relative figure">
-        <div class="lbl" style="width:150px;">point X, Y</div>
-        <input id="mis-land-x" type="number" step="0.05" value="0"><input id="mis-land-y" type="number" step="0.05" value="0"><div class="lbl">m</div>
-      </div>
-      <div class="row" title="The Z the drone reads (ODOMETRY panel) when it stands on the ground at the landing spot. Empty: the same as where it took off. Too low is safe (LAND finishes the descent), too high stops the slow descent above the ground.">
-        <div class="lbl" style="width:150px;">ground there, Z</div>
-        <input id="mis-land-gz" type="number" step="0.05" placeholder="as take-off"><div class="lbl">m</div>
-      </div>
-      <button id="mis-land-here" type="button" title="Put the drone on the landing spot, click: X, Y and the ground Z are taken from it (then carry it to the take-off spot)">📍 Landing spot = where the drone stands now</button>
-      <div class="row" title="Speed of the slow GUIDED descent above the landing spot, down to 30 cm over the ground; the last 30 cm are flown by LAND at LAND_SPEED (Drone tab)">
-        <div class="lbl" style="width:150px;">descent speed</div><input id="mis-land-v" type="number" value="0.2" min="0.05" max="0.5" step="0.05"><div class="lbl">m/s</div></div>
-      <div class="hint">Home = where INIZIO took off (the stand), or ArduPilot's home when the mission was started in the air.
-        Sequence: to the landing spot at the current height (mission speed) → descent at the speed above to 30 cm over
-        the ground there → <b>LAND</b> for the touch-down at <code>LAND_SPEED</code> (set 30 cm/s in the Drone tab for the gentlest).
-        Landing elsewhere on a lower floor (e.g. from the stand to the floor): set the ground Z there, or the slow
-        descent stops at the stand's height + 30 cm and LAND does the rest more slowly. If the lighthouse is lost in the
-        descent (close to the floor) it lands at once. A mode change on the radio takes over at any moment;
-        a stopped mission never lands by itself.</div>
-    </div>
-    <div class="bs-card">
-      <div class="grp-lbl">READY?</div>
-      <div id="mis-checks"><div class="no">Connect in the Drone tab (UDP via bridge).</div></div>
-    </div>
-    <button id="mis-launch" type="button" disabled>🚀 INIZIO — take off and fly</button>
-    <div class="row">
-      <button id="mis-start" type="button" style="flex:1;" disabled title="The drone already flies in GUIDED">▶ Start (in flight)</button>
-      <button id="mis-stop" type="button" style="flex:1;">■ Stop (hover here)</button>
-    </div>
-    <div id="mis-status">—</div>
-    <div id="mis-log" class="cal-log" style="max-height:160px;">—</div>
-  </div>
   <div class="sec" id="sec-track">
-    <div class="sec-title">TRACK · FLIGHT LOG &amp; ACCURACY</div>
+    <div class="sec-title">FLIGHT LOG &amp; ACCURACY</div>
     <div class="hint">Records every lighthouse position (each ODOMETRY) with the EKF position, attitude, battery, mode and the
-      mission target. Typical study: <b>Record</b>, take off, switch to GUIDED with a one-point mission and a long hold
-      (Mission → Hold, e.g. 120 s), then <b>Stop</b> and look at how the samples spread around the point.</div>
+      mission target. Typical study: <b>Record</b>, take off, hold the drone still for a while
+      (PosHold / Loiter, e.g. 120 s), then <b>Stop</b> and look at how the samples spread around the point.</div>
     <div class="bs-card">
       <div class="grp-lbl">RECORD</div>
       <div class="row"><div class="lbl" style="width:62px;">Name</div><input id="trk-name" type="text" placeholder="optional, e.g. hover_120s" spellcheck="false"></div>
       <button id="trk-rec" type="button" disabled>● Record</button>
-      <div id="trk-state">Connect in the Drone tab (UDP via bridge).</div>
+      <div id="trk-state">Connect in Flight → Connection (UDP via bridge).</div>
     </div>
     <div class="bs-card">
       <div class="grp-lbl">RECORDED TRACKS</div>
@@ -1033,6 +936,20 @@ body:not([data-fleet="swarm"]) #swarm-card { display: none; }
   </div>
   <div class="sec" id="sec-help">
     <div class="sec-title">HELP</div>
+    <div class="hint help-areas">
+      <p><b>🗼 Setup</b> — plan where the base stations go: their positions, the room, the field of view and how well
+        each point of the flight area is covered. Click a station in 3D to move or turn it.</p>
+      <p><b>🧭 Calibration</b> — measure where the stations really are, step by step with the drone, and export
+        <code>bs_poses_cal.h</code> for the firmware. Connection is there too.</p>
+      <p><b>🚁 Flight</b> — connect to one drone (UDP bridge) or to the Skybrush swarm, watch it fly with its sensors,
+        record a flight and study how still it holds a point.</p>
+      <p><b>🏢 3D room</b> — the drones inside the 3D scan of the room, the dark room lit by their LEDs, and the
+        Meta Quest 3 headset.</p>
+      <p><b>🎵 Show</b> — load songs: the drone show (movement + lights) is made and checked here, then exported for Skybrush Live.</p>
+      <p>The bar under the areas holds the pages of the area (click again to close the panel); on its right,
+        📏 Measure and ⤢ Fit view. Mouse: drag to turn, right drag to shift, wheel to zoom.</p>
+    </div>
+    <div class="grp-lbl" style="display:block;margin-top:6px;">STATION ANGLES</div>
     <div class="hint">
     Position (m, Z-up world). Angles in degrees.<br>
     <b>Inc</b> tilt from vertical (0&deg;=straight down, 90&deg;=horizontal).<br>
@@ -1083,16 +1000,24 @@ body:not([data-fleet="swarm"]) #swarm-card { display: none; }
   <div class="trk-head"><b id="trk-r-title"></b><button id="trk-r-png" type="button">Save PNG</button><button id="trk-r-csv" type="button">CSV</button><button id="trk-r-close" type="button">✕ Close</button></div>
   <div class="trk-grid" id="trk-grid"></div>
 </div>
-<button id="fit-view" title="Frame the base stations and the floor marks">⤢ Fit view</button>
 <div id="hud-wrap" title="Flight-controller telemetry (needs the UDP bridge link)">
   <canvas id="hud"></canvas>
-  <button id="hud-close" title="Hide the HUD (Drone tab → Show HUD)">×</button>
+  <button id="hud-close" title="Hide the HUD (Flight → Connection → Show HUD)">×</button>
 </div>
+<div id="show-bar">
+  <div class="top"><button id="sh-play" type="button" title="Play / pause (space)">▶</button><button id="sh-rew" type="button" title="Back to the start">⏮</button>
+    <span id="sh-time">0:00 / 0:00</span><span id="sh-now"></span>
+    <label title="The drones leave a trail of light, like a long-exposure photo"><input id="sh-long" type="checkbox"> Long exposure</label>
+    <label title="Volume"><input id="sh-vol" type="range" min="0" max="1" step="0.05" value="0.8" style="width:70px;vertical-align:middle;"> 🔊</label>
+    <button id="sh-close" type="button" title="Hide the show preview">✕</button></div>
+  <canvas id="sh-tl"></canvas>
+</div>
+<div id="sh-fig-menu"></div>
 <div id="mesh-bar">
     <div><button id="mesh-nav-orbit" type="button" class="on">🔄 Orbit</button><button id="mesh-nav-walk" type="button">🚶 Walk</button>
       <button id="mesh-nav-inside" type="button">Go inside</button><button id="mesh-nav-above" type="button">From above</button>
       <button id="mesh-nav-dark" type="button" title="Dark room lit by the drones">🌙 Dark</button>
-      <label title="The view moves with the drone (in a swarm: the one selected in the Drone tab)"><input id="mesh-follow" type="checkbox"> Follow drone</label></div>
+      <label title="The view moves with the drone (in a swarm: the one selected in Flight → Connection)"><input id="mesh-follow" type="checkbox"> Follow drone</label></div>
     <div id="mesh-nav-hint"></div>
   </div>
   <div id="gizmo-bar" hidden>
@@ -1141,6 +1066,7 @@ let relayConnected = false;
 let lastOdomPos = null;
 // 3D view mode: 'sandbox' (plan the anchors) or 'calib' (empty scene filled by the calibration).
 let appMode = 'sandbox';
+let appArea = null;                                  // setup | calib | flight | room3d | show (top bar)
 let selectedBs = -1;  // sandbox: base station attached to the move / rotate gizmo
 try { const m = localStorage.getItem('lh2.mode'); if (m === 'calib' || m === 'mesh') appMode = m; } catch (_e) { /* storage blocked */ }
 let lastOdomAt = 0;
@@ -1214,16 +1140,12 @@ const roomYInp = document.getElementById('room-y');
 const roomZMinInp = document.getElementById('room-z-min');
 const roomZMaxInp = document.getElementById('room-z-max');
 const gridStepInp = document.getElementById('grid-step');
-const minSpacingInp = document.getElementById('min-spacing');
-const coverageInfo = document.getElementById('coverage-info');
 const areaX0Inp = document.getElementById('area-x0');
 const areaY0Inp = document.getElementById('area-y0');
 const covElevInp = document.getElementById('cov-elev');
-const applyLayoutBtn = document.getElementById('apply-layout-btn');
-let suggestedLayout = null;
 
 [fovHInp, fovVInp, fovRangeInp].forEach(inp => inp.addEventListener('input', () => rebuild()));
-[roomXInp, roomYInp, roomZMinInp, roomZMaxInp, gridStepInp, minSpacingInp, areaX0Inp, areaY0Inp, covElevInp].forEach(inp =>
+[roomXInp, roomYInp, roomZMinInp, roomZMaxInp, gridStepInp, areaX0Inp, areaY0Inp, covElevInp].forEach(inp =>
   inp.addEventListener('input', () => { resetCoverageDisplay(); covSchedule(); layoutAutosave(); }));
 
 // ─── Math: tilt/dir/roll + world rotations -> R ─────────────────────────────
@@ -1322,34 +1244,6 @@ document.getElementById('add-btn').addEventListener('click', () => {
   renderList(); rebuild();
 });
 
-// ─── C code generation ────────────────────────────────────────────────────────
-const codeOut = document.getElementById('code-out');
-const warnEl = document.getElementById('warn');
-function fmt(v) { return v.toFixed(6) + 'f'; }
-
-function generateCode() {
-  warnEl.style.display = bsList.length <= 4 ? 'none' : 'block';
-  const entries = bsList.slice(0, 4).map((bs, i) => {  // list order = firmware index (0=BS4, 1=BS10, 2=BS0, 3=BS1)
-    const R = colsToR(bsCols(bs));
-    return `    [${i}] = {  /* ${bs.name} */\n` +
-      `        .origin = {${fmt(bs.x)}, ${fmt(bs.y)}, ${fmt(bs.z)}},\n` +
-      `        .R = { {${fmt(R[0][0])}, ${fmt(R[0][1])}, ${fmt(R[0][2])}},\n` +
-      `               {${fmt(R[1][0])}, ${fmt(R[1][1])}, ${fmt(R[1][2])}},\n` +
-      `               {${fmt(R[2][0])}, ${fmt(R[2][1])}, ${fmt(R[2][2])}} },\n` +
-      `    },`;
-  }).join('\n');
-  codeOut.value =
-`/* bs_poses_cal.h */
-#ifndef BS_POSES_CAL_H
-#define BS_POSES_CAL_H
-#include "solve3d/solve3d.h"
-#define BS_POSE_SOURCE "bs_pose_editor (sandbox plan)"
-static const lh2_bs_pose_t BS_POSES[NUM_BS] = {\n${entries}\n};
-#endif
-`;
-}
-document.getElementById('copy-btn').addEventListener('click', () => navigator.clipboard.writeText(codeOut.value));
-
 // ─── Three.js scene ───────────────────────────────────────────────────────────
 const container = document.getElementById('scene-container');
 const scene = new THREE.Scene(); scene.background = new THREE.Color(0x181818);
@@ -1441,7 +1335,7 @@ scene.add(droneMarker);
 const droneLabel = addLabel('DRONE', 0, 0, 0, '#ffb347');
 droneLabel.visible = false;
 
-// Trail: one dot per ODOMETRY sample, fading with age and removed after "trail" seconds (Drone tab).
+// Trail: one dot per ODOMETRY sample, fading with age and removed after "trail" seconds (Flight → Connection).
 const TRAIL_MAX = 8000;
 const droneTrail = [];                                 // { p: three.js point, t: ms }
 const trailGeom = new THREE.BufferGeometry();
@@ -1777,538 +1671,16 @@ function drawHud() {
   }
 }
 
-// ─── ExtNav parameters on the flight controller (bridge /api/fc/param) ───
-const FC_PARAMS = ['VISO_DELAY_MS', 'VISO_POS_M_NSE', 'LAND_SPEED'];
-const fcRead = {};                                     // values last read back from the FC
-const fcStatus = document.getElementById('fc-param-status');
-const fcWriteBtn = document.getElementById('fc-param-write');
-function fcParamUrl(name, value) {
-  const url = new URL('/api/fc/param', new URL(document.getElementById('relay-url').value.trim()));
-  url.searchParams.set('name', name);
-  if (value != null) url.searchParams.set('value', value);
-  return url;
-}
-async function fcParam(name, value) {
-  const r = await fetch(fcParamUrl(name, value), { method: value != null ? 'POST' : 'GET', cache: 'no-store' });
-  const data = await r.json().catch(() => ({ error: r.statusText }));
-  if (!r.ok || data.error) throw new Error(data.error || r.statusText);
-  return data.value;
-}
-const fcFmt = (name, v) => name === 'VISO_DELAY_MS' || name === 'LAND_SPEED' ? String(Math.round(v)) : String(+v.toFixed(3));
-function fcChanged() {
-  return FC_PARAMS.filter(n => {
-    const el = document.getElementById('fc-p-' + n);
-    return fcRead[n] != null && el.value !== '' && Math.abs(parseFloat(el.value) - fcRead[n]) > 1e-6;
-  });
-}
-function fcRefresh() { fcWriteBtn.disabled = !fcChanged().length; }
-FC_PARAMS.forEach(n => document.getElementById('fc-p-' + n).addEventListener('input', fcRefresh));
-document.getElementById('fc-param-read').addEventListener('click', async () => {
-  fcStatus.textContent = 'Reading…';
-  const lines = [];
-  for (const n of FC_PARAMS) {
-    try {
-      fcRead[n] = await fcParam(n);
-      document.getElementById('fc-p-' + n).value = fcFmt(n, fcRead[n]);
-      lines.push(`${n} = ${fcFmt(n, fcRead[n])}`);
-    } catch (err) { lines.push(`✘ ${n}: ${err.message}`); }
-  }
-  fcStatus.textContent = lines.join('\n');
-  fcRefresh();
-});
-fcWriteBtn.addEventListener('click', async () => {
-  const names = fcChanged();
-  fcStatus.textContent = 'Writing…';
-  const lines = [];
-  for (const n of names) {
-    const want = document.getElementById('fc-p-' + n).value;
-    try {
-      fcRead[n] = await fcParam(n, want);
-      document.getElementById('fc-p-' + n).value = fcFmt(n, fcRead[n]);
-      lines.push(`✔ ${n} = ${fcFmt(n, fcRead[n])} (confirmed by the flight controller)`);
-    } catch (err) { lines.push(`✘ ${n}: ${err.message}`); }
-  }
-  fcStatus.textContent = lines.join('\n');
-  fcRefresh();
-});
-
-// ─── Delay-test log: LOG_DISARMED = 1 for a while, after a delay (bridge /api/fc/logtimer/*) ───
-const ltStatusEl = document.getElementById('lt-status');
-let ltLast = null, ltBeepAt = null, ltAudio = null;
-function ltBeep(freq, ms) {
-  if (!document.getElementById('lt-beep').checked) return;
-  try {
-    ltAudio = ltAudio || new (window.AudioContext || window.webkitAudioContext)();
-    const o = ltAudio.createOscillator(), g = ltAudio.createGain();
-    o.frequency.value = freq; g.gain.value = 0.25;
-    o.connect(g); g.connect(ltAudio.destination);
-    o.start(); o.stop(ltAudio.currentTime + ms / 1000);
-  } catch (_e) { /* no audio */ }
-}
-function updateLogTimer(s) {
-  const btn = document.getElementById('lt-start');
-  if (!s) { ltStatusEl.textContent = 'Connect over the UDP bridge.'; ltStatusEl.className = ''; btn.disabled = true; ltLast = null; return; }
-  const running = s.state === 'waiting' || s.state === 'logging' || s.state === 'stopping';
-  btn.disabled = running;
-  const left = s.left != null ? Math.ceil(s.left) : null;
-  ltStatusEl.className = s.state === 'logging' ? 'logging' : s.state === 'waiting' ? 'waiting' : s.state === 'done' ? 'done' : '';
-  ltStatusEl.textContent = s.state === 'waiting' ? `Logging starts in ${left} s`
-    : s.state === 'logging' ? `● LOGGING · ${left} s left`
-    : s.state === 'idle' ? `Ready${s.log_disarmed != null ? ` · LOG_DISARMED = ${s.log_disarmed}` : ''}`
-    : (s.state === 'error' ? '✘ ' : s.state === 'done' ? '✔ ' : '') + (s.message || s.state);
-  // beeps: a short one for each of the last 3 s of a wait, a long one when logging starts, two at the end
-  if (ltLast && ltLast !== s.state) {
-    if (s.state === 'logging') ltBeep(1200, 600);
-    if (s.state === 'done' || s.state === 'stopping' && ltLast === 'logging') { ltBeep(800, 200); setTimeout(() => ltBeep(800, 200), 300); }
-  }
-  if (running && left != null && left <= 3 && left > 0 && ltBeepAt !== `${s.state}${left}`) { ltBeepAt = `${s.state}${left}`; ltBeep(900, 120); }
-  ltLast = s.state;
-}
-async function ltCall(action, params) {
-  try {
-    const url = new URL('/api/fc/logtimer/' + action, new URL(document.getElementById('relay-url').value.trim()));
-    Object.entries(params || {}).forEach(([k, v]) => url.searchParams.set(k, v));
-    const r = await fetch(url, { method: 'POST', cache: 'no-store' });
-    const data = await r.json().catch(() => ({ error: r.statusText }));
-    updateLogTimer(data);
-    if (data.error) { ltStatusEl.textContent = '✘ ' + data.error; ltStatusEl.className = ''; }
-  } catch (err) { ltStatusEl.textContent = '✘ Bridge unreachable: ' + err.message; }
-}
-document.getElementById('lt-start').addEventListener('click', () => {
-  ltBeep(600, 1);                                       // unlocks audio while the click counts as a user gesture
-  ltCall('start', { delay: document.getElementById('lt-delay').value, duration: document.getElementById('lt-duration').value });
-});
-document.getElementById('lt-stop').addEventListener('click', () => ltCall('stop'));
-
-// ─── Mission: room points flown in GUIDED by the bridge (/api/fc/mission/*) ───
-const misBody = document.querySelector('#mis-table tbody');
-let misPoints = [];
-let misFrame = 'relative';                             // 'relative' (offsets from the drone) or 'absolute' (room)
-let misStatus = null;                                  // bridge mission snapshot (state.mission)
-const misEsc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-try {
-  const saved = JSON.parse(localStorage.getItem('lh2.mission') || 'null');
-  if (Array.isArray(saved)) { misPoints = saved; misFrame = 'absolute'; }       // older format: room points
-  else if (saved) { misPoints = saved.points || []; misFrame = saved.frame === 'absolute' ? 'absolute' : 'relative'; }
-} catch (_e) { misPoints = []; }
-if (!misPoints.length) { misFrame = 'relative'; misPoints = [[0, 0, 0], [0.5, 0, 0], [0.5, 0.5, 0], [0, 0.5, 0], [0, 0, 0]]; }
-const misSave = () => {
-  try { localStorage.setItem('lh2.mission', JSON.stringify({ frame: misFrame, points: misPoints })); } catch (_e) { /* storage blocked */ }
-  misSendAuto();
-};
-const misLive = () => lastOdomPos && Date.now() - lastOdomAt < 2000;
-/** Room points to check and draw: the running mission, else the list (relative: around the drone now). */
-function misLand() {
-  if (!document.getElementById('mis-land').checked) return null;
-  const num = id => parseFloat(document.getElementById(id).value);
-  const at = document.getElementById('mis-land-at').value, v = num('mis-land-v'), gz = num('mis-land-gz');
-  return { descent: isFinite(v) ? v : 0.2, at, ground_z: isFinite(gz) ? gz : null,
-           ...(at === 'point' ? { x: num('mis-land-x'), y: num('mis-land-y') } : {}) };
-}
-/** Landing spot [x, y, ground Z] for the 3D preview (on the ground before INIZIO), else null. */
-function misLandSpot(pts) {
-  const l = misLand();
-  if (!l || !pts.length || !misLive()) return null;
-  const h = lastOdomPos, L = pts[pts.length - 1], g = l.ground_z ?? h.z;
-  if (l.at === 'last') return [L[0], L[1], g];
-  if (l.at === 'point') return isFinite(l.x) && isFinite(l.y) ? [l.x, l.y, g] : null;
-  return [h.x, h.y, g];
-}
-function misLandUi() {
-  const on = document.getElementById('mis-land').checked, at = document.getElementById('mis-land-at').value;
-  document.getElementById('mis-land-pt').style.display = on && at === 'point' ? '' : 'none';
-  document.getElementById('mis-land-here').style.display = on && at === 'point' ? '' : 'none';
-  ['mis-land-at', 'mis-land-gz', 'mis-land-v'].forEach(id => { document.getElementById(id).disabled = !on; });
-  try {
-    localStorage.setItem('lh2.mission.land', JSON.stringify({ on, at, x: document.getElementById('mis-land-x').value,
-      y: document.getElementById('mis-land-y').value, gz: document.getElementById('mis-land-gz').value,
-      v: document.getElementById('mis-land-v').value }));
-  } catch (_e) { /* storage blocked */ }
-}
-function misTakeoff() {
-  const v = id => parseFloat(document.getElementById(id).value);
-  return { climb: isFinite(v('mis-to-climb')) ? v('mis-to-climb') : 1.0, hover: isFinite(v('mis-to-hover')) ? v('mis-to-hover') : 3 };
-}
-/** On the ground (disarmed): INIZIO is the way to fly, and the figure starts from the hover point. */
-const misOnGround = () => !!(misStatus && misStatus.checks && misStatus.checks.armed && !misStatus.checks.armed.ok);
-function misAbsolute() {
-  if (misRunning()) return misStatus.points;
-  if (misFrame === 'absolute') return misPoints.map(p => p.slice(0, 3));
-  if (!misLive()) return null;
-  const up = misOnGround() ? misTakeoff().climb : 0;
-  return misPoints.map(p => [lastOdomPos.x + p[0], lastOdomPos.y + p[1], lastOdomPos.z + up + p[2]]);
-}
-const misYaw = p => (p.length > 3 && p[3] != null && isFinite(p[3]) ? p[3] : null);
-const wrapDeg = a => ((a + 180) % 360 + 360) % 360 - 180;
-/** Room heading [deg] at each point (null = keep), for the 3D arrows; null when unknown. */
-function misAbsYaws() {
-  if (misRunning()) return misStatus.yaws || null;
-  if (misFrame === 'absolute') return misPoints.map(misYaw);
-  const y0 = misLive() && lastOdomPos.yaw != null ? lastOdomPos.yaw : null;
-  return y0 == null ? null : misPoints.map(p => (misYaw(p) == null ? null : wrapDeg(y0 + misYaw(p))));
-}
-const misRunning = () => misStatus && misStatus.state === 'running';
-function misBad(p) {                                   // why a room point would be refused, or ''
-  if (!p) return '';
-  const area = misStatus && misStatus.area, zr = (misStatus && misStatus.z_range) || [0.4, 2.0];
-  if (p.some(v => !isFinite(v))) return 'not a number';
-  if (p[2] < zr[0]) return `height ${p[2].toFixed(2)} m is below the min height ${zr[0].toFixed(2)} m (Limits)`;
-  if (p[2] > zr[1]) return `height ${p[2].toFixed(2)} m is above the max height ${zr[1].toFixed(2)} m (Limits)`;
-  if (area && (p[0] < area[0] || p[0] > area[1] || p[1] < area[2] || p[1] > area[3]))
-    return `(${p[0].toFixed(2)}, ${p[1].toFixed(2)}) is outside the area between the stations (Limits → margin)`;
-  return '';
-}
-function misRenderTable() {
-  const cur = misRunning() ? misStatus.leg : -1, abs = misAbsolute();
-  const rel = misFrame === 'relative';
-  document.getElementById('mis-frame').value = misFrame;
-  ['x', 'y', 'z'].forEach(a => { document.getElementById('mis-h' + a).textContent = (rel ? 'd' : '') + a.toUpperCase() + ' m'; });
-  document.getElementById('mis-hyaw').textContent = rel ? 'dYaw °' : 'Yaw °';
-  misBody.innerHTML = misPoints.map((p, i) => {
-    const bad = abs ? misBad(abs[i]) : '';
-    return `<tr class="${bad ? 'bad' : ''} ${i === cur ? 'cur' : ''}" title="${misEsc(bad)}"><td>${i + 1}</td>` +
-      [0, 1, 2].map(k => `<td><input type="number" step="0.05" data-i="${i}" data-k="${k}" value="${p[k]}" ${misRunning() ? 'disabled' : ''}></td>`).join('') +
-      `<td><input class="yaw" type="number" step="15" placeholder="—" data-i="${i}" data-k="3" value="${misYaw(p) ?? ''}" ${misRunning() ? 'disabled' : ''}></td>` +
-      `<td><button data-del="${i}" ${misRunning() ? 'disabled' : ''}>✕</button></td></tr>`;
-  }).join('') || '<tr><td colspan="6" style="color:#888;">No points yet.</td></tr>';
-  misDraw();
-}
-misBody.addEventListener('change', e => {
-  const t = e.target;
-  if (t.dataset.i == null) return;
-  const pt = misPoints[+t.dataset.i], v = parseFloat(t.value);
-  if (+t.dataset.k === 3) {                             // heading: empty = keep the one it has
-    if (isFinite(v)) pt[3] = Math.round(wrapDeg(v) * 10) / 10; else pt.length = 3;
-  } else pt[+t.dataset.k] = Math.round(v * 100) / 100;
-  misSave(); misRenderTable(); misRefresh();
-});
-misBody.addEventListener('click', e => {
-  if (e.target.dataset.del == null) return;
-  misPoints.splice(+e.target.dataset.del, 1); misSave(); misRenderTable(); misRefresh();
-});
-const r2 = v => Math.round(v * 100) / 100;
-function misHere() {                                    // drone position, else the middle of the area
-  if (lastOdomPos && Date.now() - lastOdomAt < 2000) return [r2(lastOdomPos.x), r2(lastOdomPos.y), r2(Math.min(1.5, Math.max(0.8, lastOdomPos.z)))];
-  const a = misStatus && misStatus.area;
-  return a ? [r2((a[0] + a[1]) / 2), r2((a[2] + a[3]) / 2), 1.0] : [0, 0, 1.0];
-}
-document.getElementById('mis-frame').addEventListener('change', e => {
-  if (misLive()) {                                      // keep the same figure: convert the list around the drone
-    const here = [lastOdomPos.x, lastOdomPos.y, lastOdomPos.z], sign = e.target.value === 'absolute' ? 1 : -1;
-    const yaw0 = lastOdomPos.yaw ?? 0;                   // headings: turn <-> room heading, around the drone's
-    misPoints = misPoints.map(p => [...p.slice(0, 3).map((v, k) => r2(v + sign * here[k])),
-      ...(misYaw(p) == null ? [] : [Math.round(wrapDeg(p[3] + sign * yaw0) * 10) / 10])]);
-  }
-  misFrame = e.target.value; misSave(); misRenderTable(); misRefresh();
-});
-document.getElementById('mis-add').addEventListener('click', () => {
-  const last = misPoints[misPoints.length - 1] || (misFrame === 'relative' ? [0, 0, 0] : misHere());
-  misPoints.push([r2(last[0] + (misPoints.length ? 0.5 : 0)), last[1], last[2]]); misSave(); misRenderTable(); misRefresh();
-});
-document.getElementById('mis-add-drone').addEventListener('click', () => {
-  if (!lastOdomPos || Date.now() - lastOdomAt > 2000) { document.getElementById('mis-status').textContent = 'No live drone position.'; return; }
-  const yawNow = lastOdomPos.yaw != null ? [Math.round(lastOdomPos.yaw)] : [];
-  misPoints.push(misFrame === 'relative' ? [0, 0, 0] : [r2(lastOdomPos.x), r2(lastOdomPos.y), r2(lastOdomPos.z), ...yawNow]);
-  misSave(); misRenderTable(); misRefresh();
-});
-/** A figure as offsets [dx, dy, dz] from the start, starting and ending there. */
-function misFigure(name, size, turns, rise) {
-  const d = size, r = size / 2, TAU = 2 * Math.PI;
-  const ring = (n, f) => Array.from({ length: n + 1 }, (_, i) => f(i / n));          // n segments, closed
-  switch (name) {
-    case 'line': return [[0, 0, 0], [d, 0, 0], [0, 0, 0]];
-    case 'square': return [[0, 0, 0], [d, 0, 0], [d, d, 0], [0, d, 0], [0, 0, 0]];
-    case 'triangle': return [[0, 0, 0], [d, 0, 0], [d / 2, d * Math.sqrt(3) / 2, 0], [0, 0, 0]];
-    case 'cross': return [[0, 0, 0], [r, 0, 0], [0, 0, 0], [-r, 0, 0], [0, 0, 0], [0, r, 0], [0, 0, 0], [0, -r, 0], [0, 0, 0]];
-    case 'star': {                                    // 5 points on a circle, every second one, first at the start
-      const v = k => { const a = Math.PI + (k * 2 % 5) * TAU / 5; return [r + r * Math.cos(a), r * Math.sin(a), 0]; };
-      return [0, 1, 2, 3, 4, 5].map(v);
-    }
-    case 'zigzag': {                                  // lawn-mower over a d × d square, rows d/4 apart
-      const pts = [[0, 0, 0]]; const rows = 4;
-      for (let i = 0; i <= rows; i++) {
-        const yy = d * i / rows, far = i % 2 === 0;
-        if (i) pts.push([far ? 0 : d, yy, 0]);
-        pts.push([far ? d : 0, yy, 0]);
-      }
-      pts.push([0, 0, 0]);
-      return pts;
-    }
-    case 'vsquare': return [[0, 0, 0], [d, 0, 0], [d, 0, rise], [0, 0, rise], [0, 0, 0]];
-    case 'cube': {
-      const sq = h => [[0, 0, h], [d, 0, h], [d, d, h], [0, d, h], [0, 0, h]];
-      return [...sq(0), ...sq(rise), [0, 0, 0]];
-    }
-    case 'circle':                                    // through the start, centre r ahead, counter-clockwise
-      return ring(16, u => [r + r * Math.cos(Math.PI + TAU * u), r * Math.sin(Math.PI + TAU * u), 0]);
-    case 'eight':                                     // lemniscate through the start (twice)
-      return ring(24, u => [r * Math.sin(TAU * u), (r / 2) * Math.sin(2 * TAU * u), 0]);
-    case 'spiral': {                                  // from the start outwards to radius r, then straight back
-      const per = turns > 2 ? 12 : 16, n = Math.round(per * turns);
-      const pts = Array.from({ length: n + 1 }, (_, i) => { const u = i / n, a = TAU * turns * u; return [r * u * Math.cos(a), r * u * Math.sin(a), 0]; });
-      pts.push([0, 0, 0]);
-      return pts;
-    }
-    case 'helix': {                                   // circle through the start, rising, then straight down
-      const per = turns > 2 ? 12 : 16, n = Math.round(per * turns);
-      const pts = Array.from({ length: n + 1 }, (_, i) => { const u = i / n, a = Math.PI + TAU * turns * u;
-        return [r + r * Math.cos(a), r * Math.sin(a), rise * turns * u]; });
-      pts.push([0, 0, 0]);
-      return pts;
-    }
-  }
-  return [];
-}
-const MIS_CURVES = ['circle', 'eight', 'spiral', 'helix'];
-function misFigureInputs() {
-  const f = document.getElementById('mis-preset').value;
-  document.querySelectorAll('.mis-turns').forEach(e => { e.style.display = ['spiral', 'helix'].includes(f) ? '' : 'none'; });
-  document.querySelectorAll('.mis-rise').forEach(e => { e.style.display = ['helix', 'vsquare', 'cube'].includes(f) ? '' : 'none'; });
-}
-document.getElementById('mis-preset').addEventListener('change', misFigureInputs);
-misFigureInputs();
-document.getElementById('mis-make').addEventListener('click', () => {
-  const name = document.getElementById('mis-preset').value;
-  const num = (id, lo, hi, dflt) => { const v = parseFloat(document.getElementById(id).value); return isFinite(v) ? Math.min(hi, Math.max(lo, v)) : dflt; };
-  const fig = misFigure(name, num('mis-size', 0.1, 3, 0.6), num('mis-turns', 1, 3, 2), num('mis-rise', 0.05, 1, 0.3));
-  if (!fig.length) return;
-  const base = misFrame === 'relative' ? [0, 0, 0] : misHere();
-  misPoints = fig.map(p => [r2(base[0] + p[0]), r2(base[1] + p[1]), r2(base[2] + p[2])]);
-  document.getElementById('mis-pass').checked = MIS_CURVES.includes(name);   // curves: fly through, corners: stop
-  misSave(); misRenderTable(); misRefresh();
-});
-document.getElementById('mis-clear').addEventListener('click', () => { misPoints = []; misSave(); misRenderTable(); misRefresh(); });
-
-// 3D: path, numbered points, current target, covered area on the floor
-const misGroup = new THREE.Group(); scene.add(misGroup);
-function misDraw() {
-  while (misGroup.children.length) {
-    const o = misGroup.children.pop();
-    if (o.element) o.element.remove();
-    if (o.geometry) o.geometry.dispose();
-    if (o.type === 'ArrowHelper') o.dispose();
-  }
-  const cur = misRunning() ? misStatus.leg : -1, pts = misAbsolute() || [];
-  const yaws = misAbsYaws();
-  if (yaws) pts.forEach((p, i) => {                     // heading arrows where the point turns the drone
-    if (yaws[i] == null) return;
-    const a = yaws[i] * Math.PI / 180;
-    misGroup.add(new THREE.ArrowHelper(tv(Math.cos(a), Math.sin(a), 0).normalize(), tv(...p), 0.25,
-      i === cur ? 0xffcc44 : 0xff6a3d, 0.08, 0.05));
-  });
-  if (pts.length > 1) {
-    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts.map(p => tv(...p))),
-      new THREE.LineBasicMaterial({ color: 0x4fd1ff }));
-    misGroup.add(line);
-  }
-  pts.forEach((p, i) => {
-    const m = new THREE.Mesh(new THREE.SphereGeometry(i === cur ? 0.07 : 0.045, 16, 12),
-      new THREE.MeshBasicMaterial({ color: misBad(p) ? 0xff5050 : i === cur ? 0xffcc44 : 0x4fd1ff }));
-    m.position.copy(tv(...p)); misGroup.add(m);
-    if (pts.length > 12 && i % 4 && i !== pts.length - 1 && i !== cur) return;   // long curves: every 4th number
-    const drop = new THREE.Line(new THREE.BufferGeometry().setFromPoints([tv(p[0], p[1], 0), tv(...p)]),
-      new THREE.LineDashedMaterial({ color: 0x4fd1ff, dashSize: 0.05, gapSize: 0.05, transparent: true, opacity: 0.5 }));
-    drop.computeLineDistances(); misGroup.add(drop);
-    const d = document.createElement('div'); d.className = 'label3d'; d.textContent = String(i + 1);
-    d.style.color = i === cur ? '#ffcc44' : '#4fd1ff';
-    const o = new CSS2DObject(d); o.position.copy(tv(p[0], p[1], p[2] + 0.12)); misGroup.add(o);
-  });
-  if (misOnGround() && misLive() && !misRunning()) {    // the INIZIO climb
-    const to = misTakeoff();
-    const climbLine = new THREE.Line(new THREE.BufferGeometry().setFromPoints([tv(lastOdomPos.x, lastOdomPos.y, lastOdomPos.z),
-      tv(lastOdomPos.x, lastOdomPos.y, lastOdomPos.z + to.climb)]),
-      new THREE.LineDashedMaterial({ color: 0xffa040, dashSize: 0.06, gapSize: 0.04 }));
-    climbLine.computeLineDistances(); misGroup.add(climbLine);
-    const d = document.createElement('div'); d.className = 'label3d'; d.textContent = `take-off +${to.climb.toFixed(1)} m`;
-    d.style.color = '#ffa040';
-    const o = new CSS2DObject(d); o.position.copy(tv(lastOdomPos.x, lastOdomPos.y, lastOdomPos.z + to.climb / 2)); misGroup.add(o);
-  }
-  const spot = misOnGround() && !misRunning() ? misLandSpot(pts) : null;
-  if (spot) {                                           // to the landing spot and land
-    const L = pts[pts.length - 1];
-    const back = new THREE.Line(new THREE.BufferGeometry().setFromPoints([tv(...L), tv(spot[0], spot[1], L[2]), tv(...spot)]),
-      new THREE.LineDashedMaterial({ color: 0x5adf7a, dashSize: 0.06, gapSize: 0.04 }));
-    back.computeLineDistances(); misGroup.add(back);
-    const pad = new THREE.Mesh(new THREE.RingGeometry(0.1, 0.14, 32), new THREE.MeshBasicMaterial({ color: 0x5adf7a, side: THREE.DoubleSide }));
-    pad.rotation.x = -Math.PI / 2; pad.position.copy(tv(spot[0], spot[1], spot[2] + 0.005)); misGroup.add(pad);
-    const d = document.createElement('div'); d.className = 'label3d'; d.style.color = '#5adf7a';
-    d.textContent = document.getElementById('mis-land-at').value === 'home' ? 'return + land' : 'land here';
-    const o = new CSS2DObject(d); o.position.copy(tv(spot[0], spot[1], (L[2] + spot[2]) / 2)); misGroup.add(o);
-  }
-  const a = misStatus && misStatus.area;
-  if (a && pts.length) {
-    const corners = [[a[0], a[2]], [a[1], a[2]], [a[1], a[3]], [a[0], a[3]], [a[0], a[2]]].map(([x, y]) => tv(x, y, 0.005));
-    const rect = new THREE.Line(new THREE.BufferGeometry().setFromPoints(corners),
-      new THREE.LineDashedMaterial({ color: 0x4fd1ff, dashSize: 0.1, gapSize: 0.07, transparent: true, opacity: 0.6 }));
-    rect.computeLineDistances(); misGroup.add(rect);
-  }
-}
-
-// live checks, buttons, progress
-const misStartBtn = document.getElementById('mis-start');
-const misLaunchBtn = document.getElementById('mis-launch');
-function misRefresh() {
-  const s = misStatus, el = document.getElementById('mis-checks');
-  if (!s) { el.innerHTML = '<div class="no">Connect in the Drone tab (UDP via bridge).</div>'; misStartBtn.disabled = true; return; }
-  const ground = misOnGround();
-  const items = Object.values((ground ? s.launch_checks : s.checks) || {}).map(c => ({ ok: c.ok, text: c.detail }));
-  const abs = misAbsolute();
-  const badPts = (abs || []).map((p, i) => [i, misBad(p)]).filter(([, b]) => b);
-  items.push(!misPoints.length ? { ok: false, text: 'no points' }
-    : !abs ? { ok: false, text: 'figure checked against the area once the drone position is live' }
-    : { ok: !badPts.length, text: badPts.length ? `point ${badPts[0][0] + 1}: ${badPts[0][1]}${misFrame === 'relative' ? (ground ? ' (from the hover point)' : ' (from where the drone is now)') : ''}`
-                                                 : `${misPoints.length} points inside the covered area${misFrame === 'relative' ? (ground ? ' from the hover point' : ' from here') : ''}` });
-  if (ground && misLive()) {
-    const top = lastOdomPos.z + misTakeoff().climb, zmax = s.z_range ? s.z_range[1] : 2;
-    items.push({ ok: top <= zmax, text: `take-off to Z ${top.toFixed(2)} m` + (top <= zmax ? '' : ` — above the max height ${zmax.toFixed(2)} m`) });
-  }
-  el.innerHTML = `<div class="sub">${ground ? 'INIZIO (on the ground, disarmed)' : 'Start (already flying, armed in GUIDED)'}</div>`
-    + items.map(i => `<div class="${i.ok ? 'ok' : 'no'}">${i.ok ? '✔' : '✘'} ${misEsc(i.text)}</div>`).join('');
-  const ready = !misRunning() && items.every(i => i.ok);
-  misStartBtn.disabled = ground || !ready;
-  misLaunchBtn.disabled = !ground || !ready;
-  const a = s.area;
-  const lim = s.limits || {};
-  document.getElementById('mis-area').textContent = a
-    ? `Allowed: X ${a[0].toFixed(2)} … ${a[1].toFixed(2)} m, Y ${a[2].toFixed(2)} … ${a[3].toFixed(2)} m (between the stations, ${(lim.margin ?? 0.3).toFixed(2)} m margin), height ${s.z_range[0].toFixed(2)} … ${s.z_range[1].toFixed(2)} m`
-      + (misLive() ? ` · drone now at Z ${lastOdomPos.z.toFixed(2)} m` : '')
-    : `Station area unknown (no pose header): only the height ${s.z_range[0].toFixed(2)} … ${s.z_range[1].toFixed(2)} m is checked.`;
-  const st = document.getElementById('mis-status');
-  if (misRunning() && s.phase === 'countdown') st.textContent = `TAKE-OFF IN ${s.countdown ?? ''} s — Stop cancels`;
-  else if (misRunning() && s.phase === 'arming') st.textContent = 'GUIDED, arming…';
-  else if (misRunning() && s.phase === 'return') st.textContent = `Flying to ${s.land_name || 'home'}` + (s.distance != null ? ` · ${(100 * s.distance).toFixed(0)} cm to go` : '');
-  else if (misRunning() && s.phase === 'descend') st.textContent = `Descending slowly above ${s.land_name || 'home'}` + (s.distance != null ? ` · ${(100 * s.distance).toFixed(0)} cm to go` : '');
-  else if (misRunning() && s.phase === 'land') st.textContent = 'LAND: touching down…';
-  else if (misRunning() && s.phase === 'turn') st.textContent = `Point ${s.leg + 1}/${s.points.length}: turning on the spot to ${s.turn_to}°`
-    + (s.yaw_off != null ? ` · ${s.yaw_off.toFixed(0)}° to go` : '');
-  else if (misRunning() && s.phase === 'takeoff') st.textContent = 'Taking off' + (s.distance != null ? ` · ${(100 * s.distance).toFixed(0)} cm to climb` : '');
-  else if (misRunning()) st.textContent = `Running · point ${s.leg + 1}/${s.points.length}` + (s.distance != null ? ` · ${(100 * s.distance).toFixed(0)} cm ${s.hold_left != null ? 'away' : 'to go'}` : '')
-    + (s.hold_left != null ? ` · holding, ${s.hold_left.toFixed(0)} s left` : '');
-  else st.textContent = ({ idle: 'Ready when all checks are green.', done: '✔ Mission complete', aborted: '■ Mission stopped', error: '✘ Mission error' }[s.state] || s.state)
-    + (s.auto ? ' · AUTO-START ARMED: switch to GUIDED on the radio' : '');
-  document.getElementById('mis-log').textContent = (s.log || []).slice().reverse().join('\n') || '—';
-}
-let misLastKey = '';
-let misDrawAt = 0;
-function updateMission(s) {
-  misStatus = s || null;
-  misCountdownBeep(s);
-  if (!s) misLimitsSynced = false;
-  else if (!misLimitsSynced) misSendLimits();            // a (re)started bridge gets this browser's limits
-  const autoBox = document.getElementById('mis-auto');
-  if (s && Date.now() - misAutoSentAt > 1500) autoBox.checked = !!s.auto;   // the bridge decides
-  if (!s) autoBox.checked = false;
-  const key = JSON.stringify([s && s.state, s && s.leg, s && s.area]);
-  if (key !== misLastKey) { misLastKey = key; misRenderTable(); }
-  else if (misFrame === 'relative' && !misRunning() && Date.now() - misDrawAt > 500) { misDrawAt = Date.now(); misRenderTable(); }
-  misRefresh();
-}
-// Auto-start: the bridge holds the figure and starts it when the radio switches into GUIDED
-let misAutoSentAt = 0, misAutoTimer = null;
-function misAutoBody(enabled) {
-  return { enabled, frame: misFrame, points: misPoints, limits: misLimits(), pass_through: document.getElementById('mis-pass').checked,
-           land: misLand(), speed: parseFloat(document.getElementById('mis-speed').value),
-           tolerance: parseFloat(document.getElementById('mis-tol').value) / 100,
-           settle: parseFloat(document.getElementById('mis-settle').value) };
-}
-function misSendAuto() {                                // keep an armed auto-start in step with the list
-  const box = document.getElementById('mis-auto');
-  if (!box || !box.checked) return;
-  clearTimeout(misAutoTimer);
-  misAutoTimer = setTimeout(() => { misAutoSentAt = Date.now(); misCall('auto', misAutoBody(true)); }, 300);
-}
-document.getElementById('mis-auto').addEventListener('change', e => {
-  misAutoSentAt = Date.now();
-  misCall('auto', misAutoBody(e.target.checked));
-});
-['mis-speed', 'mis-tol', 'mis-settle', 'mis-pass'].forEach(id => document.getElementById(id).addEventListener('change', misSendAuto));
-// Limits: kept in this browser, sent to the bridge (it checks every point against them)
-const MIS_LIMITS = [['mis-zmin', 'z_min'], ['mis-zmax', 'z_max'], ['mis-margin', 'margin'], ['mis-minst', 'min_stations']];
-try {
-  const saved = JSON.parse(localStorage.getItem('lh2.mission.limits') || 'null');
-  if (saved) MIS_LIMITS.forEach(([id, k]) => { if (saved[k] != null) document.getElementById(id).value = saved[k]; });
-} catch (_e) { /* storage blocked */ }
-function misLimits() {
-  const out = {};
-  MIS_LIMITS.forEach(([id, k]) => { const v = parseFloat(document.getElementById(id).value); if (isFinite(v)) out[k] = v; });
-  return out;
-}
-let misLimitsSynced = false;
-function misSendLimits() {
-  try { localStorage.setItem('lh2.mission.limits', JSON.stringify(misLimits())); } catch (_e) { /* storage blocked */ }
-  misLimitsSynced = true;
-  misCall('limits', { limits: misLimits() });
-}
-MIS_LIMITS.forEach(([id]) => document.getElementById(id).addEventListener('change', () => { misSendLimits(); misSendAuto(); }));
-function misUrl(action) { return new URL('/api/fc/mission/' + action, new URL(document.getElementById('relay-url').value.trim())); }
-async function misCall(action, body) {
-  try {
-    const r = await fetch(misUrl(action), { method: 'POST', body: body ? JSON.stringify(body) : undefined, cache: 'no-store' });
-    const data = await r.json().catch(() => ({ error: r.statusText }));
-    if (data.error) document.getElementById('mis-status').textContent = '✘ ' + data.error;
-    if (data.state) updateMission(data);
-  } catch (err) { document.getElementById('mis-status').textContent = '✘ Bridge unreachable: ' + err.message; }
-}
-misStartBtn.addEventListener('click', () => misCall('start', {
-  points: misPoints, frame: misFrame, limits: misLimits(), pass_through: document.getElementById('mis-pass').checked,
-  land: misLand(), speed: parseFloat(document.getElementById('mis-speed').value),
-  tolerance: parseFloat(document.getElementById('mis-tol').value) / 100,
-  settle: parseFloat(document.getElementById('mis-settle').value),
-}));
-// INIZIO: two clicks within 3 s (the propellers will spin), then the bridge counts down 3 s more
-misLaunchBtn.addEventListener('click', () => {
-  if (!misLaunchBtn.dataset.armed) {
-    misLaunchBtn.dataset.armed = '1'; misLaunchBtn.textContent = '⚠ Motors will start — click again to take off';
-    setTimeout(() => { delete misLaunchBtn.dataset.armed; misLaunchBtn.textContent = '🚀 INIZIO — take off and fly'; }, 3000);
-    return;
-  }
-  delete misLaunchBtn.dataset.armed; misLaunchBtn.textContent = '🚀 INIZIO — take off and fly';
-  ltBeep(600, 1);                                       // unlock audio for the countdown beeps
-  misCall('start', {
-    points: misPoints, frame: misFrame, limits: misLimits(), pass_through: document.getElementById('mis-pass').checked,
-    takeoff: misTakeoff(), land: misLand(), speed: parseFloat(document.getElementById('mis-speed').value),
-    tolerance: parseFloat(document.getElementById('mis-tol').value) / 100,
-    settle: parseFloat(document.getElementById('mis-settle').value),
-  });
-});
-let misBeepKey = '';
-function misCountdownBeep(s) {                          // a beep per countdown second, a long one at arming
-  const key = s && s.state === 'running' ? `${s.phase}${s.countdown ?? ''}` : '';
-  if (key && key !== misBeepKey) {
-    if (s.phase === 'countdown') ltBeep(900, 150);
-    else if (s.phase === 'arming') ltBeep(1300, 500);
-  }
-  misBeepKey = key;
-}
-try {
-  const saved = JSON.parse(localStorage.getItem('lh2.mission.land') || 'null');
-  if (saved) {
-    document.getElementById('mis-land').checked = !!saved.on;
-    document.getElementById('mis-land-at').value = ['home', 'last', 'point'].includes(saved.at) ? saved.at : 'home';
-    ['x', 'y', 'gz', 'v'].forEach(k => { if (saved[k] != null && saved[k] !== '') document.getElementById(`mis-land-${k}`).value = saved[k]; });
-  }
-} catch (_e) { /* storage blocked or an old entry */ }
-misLandUi();
-document.getElementById('mis-land-here').addEventListener('click', () => {
-  if (!misLive()) { document.getElementById('mis-status').textContent = 'No live drone position.'; return; }
-  document.getElementById('mis-land-x').value = lastOdomPos.x.toFixed(2);
-  document.getElementById('mis-land-y').value = lastOdomPos.y.toFixed(2);
-  document.getElementById('mis-land-gz').value = lastOdomPos.z.toFixed(2);
-  misLandUi(); misSendAuto(); misRenderTable(); misRefresh();
-});
-['mis-to-climb', 'mis-to-hover', 'mis-land', 'mis-land-v', 'mis-land-at', 'mis-land-x', 'mis-land-y', 'mis-land-gz'].forEach(id =>
-  document.getElementById(id).addEventListener('change', () => { misLandUi(); misSendAuto(); misRenderTable(); misRefresh(); }));
-document.getElementById('mis-stop').addEventListener('click', () => misCall('stop'));
-misRenderTable();
-
+const misEsc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));   // HTML escape
 const panelEl = document.getElementById('panel');
 const tbBtns = [...document.querySelectorAll('.tb-btn[data-sec]')];
-function openSection(id) {
-  const same = panelEl.classList.contains('open') && panelEl.dataset.sec === id;
+function openSection(id, part = '') {
+  const same = panelEl.classList.contains('open') && panelEl.dataset.sec === id && (panelEl.dataset.part || '') === part;
   panelEl.classList.toggle('open', !same);
   panelEl.dataset.sec = same ? '' : id;
+  panelEl.dataset.part = same ? '' : part;
   document.querySelectorAll('#panel .sec').forEach(e => e.classList.toggle('show', !same && e.id === 'sec-' + id));
-  tbBtns.forEach(b => b.classList.toggle('open', !same && b.dataset.sec === id));
+  tbBtns.forEach(b => b.classList.toggle('open', !same && b.dataset.sec === id && (b.dataset.part || '') === part));
   updateViewOffset();
 }
 // Centre the 3D view in the part of the screen the side panel leaves free.
@@ -2318,10 +1690,21 @@ function updateViewOffset() {
   else camera.clearViewOffset();
   camera.updateProjectionMatrix();
 }
-tbBtns.forEach(b => b.addEventListener('click', () => openSection(b.dataset.sec)));
+tbBtns.forEach(b => b.addEventListener('click', () => openSection(b.dataset.sec, b.dataset.part || '')));
 setInterval(() => {
-  document.getElementById('conn-dot').classList.toggle('live', lastOdomAt && Date.now() - lastOdomAt < 2000);
+  const live = !!(lastOdomAt && Date.now() - lastOdomAt < 2000);
+  const linked = trackingPolling || (trackingSocket && trackingSocket.readyState === WebSocket.OPEN);
+  const swarmOn = fleetMode === 'swarm' && swarm.polling;
+  document.getElementById('conn-dot').classList.toggle('live', live);
+  const pill = document.getElementById('conn-pill');
+  const text = swarmOn ? (swarm.data && swarm.data.connected ? `Swarm · ${(swarm.data.drones || []).length} drone(s)` : 'Swarm · waiting')
+    : live ? 'Drone live' : linked ? 'Waiting for the drone' : 'No drone';
+  pill.classList.toggle('live', live || (swarmOn && !!(swarm.data && swarm.data.connected)));
+  pill.classList.toggle('wait', !live && (linked || swarmOn) && !(swarmOn && swarm.data && swarm.data.connected));
+  const t = document.getElementById('conn-text'); if (t.textContent !== text) t.textContent = text;
+  document.body.classList.toggle('odo-on', live || !!linked);
 }, 300);
+document.getElementById('conn-pill').addEventListener('click', () => { if (appArea !== 'flight' && appArea !== 'calib') setArea('flight'); showSection('drone'); });
 
 // ─── Track: flight path log (bridge /api/track/*) and hover accuracy study ───
 const trkEl = id => document.getElementById(id);
@@ -2344,7 +1727,7 @@ function updateTrack(s) {
   btn.textContent = rec ? '■ Stop recording' : '● Record';
   btn.classList.toggle('on', rec);
   btn.disabled = !s;
-  trkEl('trk-state').textContent = !s ? 'Connect in the Drone tab (UDP via bridge).'
+  trkEl('trk-state').textContent = !s ? 'Connect in Flight → Connection (UDP via bridge).'
     : rec ? `Recording ${s.name} · ${s.elapsed.toFixed(0)} s · ${s.rows} points`
     : `Not recording. Files: ${s.dir}`;
   if (trkWasRecording && !rec) trkRefreshList(true);
@@ -3105,9 +2488,7 @@ function disconnectTracking() {
   renderVis();
   updateOdoFc();
   updateHold(null);
-  updateMission(null);
   updateTrack(null);
-  updateLogTimer(null);
 }
 
 // Drone link fields (drone IP, drone port, PC port) are remembered between sessions.
@@ -3170,9 +2551,7 @@ trackConnectButton.addEventListener('click', () => {
           relayUdp = state.udp || null;
           updateHud(state.fc);
           updateVis(state.vis);
-          updateMission(state.mission);
           updateTrack(state.track);
-          updateLogTimer(state.logtimer);
           if (state.odometry && state.sequence !== lastSequence) {
             lastSequence = state.sequence;
             updateDronePosition(state.odometry);
@@ -3408,9 +2787,6 @@ function clearCoverageOverlay() {
 }
 
 function resetCoverageDisplay() {
-  suggestedLayout = null;
-  applyLayoutBtn.disabled = true;
-  coverageInfo.textContent = 'Parameters changed: recompute the coverage.';
   clearCoverageOverlay();
 }
 
@@ -3424,7 +2800,7 @@ function makeCoverageGrid(x0, y0, roomX, roomY, zMin, zMax, step) {
   return points;
 }
 
-// Model of what a sensor at `point` receives: inside the station's field of view (FOV tab), within its
+// Model of what a sensor at `point` receives: inside the station's field of view (Setup → Field of view), within its
 // range, and arriving at least "Min elev" above the horizon (the sensors on the drone face up).
 function coverageModel(poses) {
   return {
@@ -3500,135 +2876,6 @@ function evaluateCoverage(poses, points, keepOverlapPoints = false) {
     overlapPoints,
   };
 }
-
-function layoutIsBetter(candidate, current) {
-  if (!current) return true;
-  if (candidate.quality > current.quality + 1e-9) return true;
-  if (Math.abs(candidate.quality - current.quality) > 1e-9) return false;
-  if (candidate.fullCount !== current.fullCount) return candidate.fullCount > current.fullCount;
-  if (candidate.tripleCount !== current.tripleCount) return candidate.tripleCount > current.tripleCount;
-  return candidate.overlapCount > current.overlapCount;
-}
-
-function findSuggestedLayout(currentLayout, points, minSpacing, candidateStep) {
-  const roomX = parseFloat(roomXInp.value), roomY = parseFloat(roomYInp.value);
-  const x0 = parseFloat(areaX0Inp.value) || 0, y0 = parseFloat(areaY0Inp.value) || 0;
-  const centerX = currentLayout.reduce((sum, bs) => sum + bs.x, 0) / currentLayout.length;
-  const centerY = currentLayout.reduce((sum, bs) => sum + bs.y, 0) / currentLayout.length;
-  const offsets = currentLayout.map(bs => [bs.x - centerX, bs.y - centerY]);
-  const centerStep = Math.max(0.5, candidateStep);
-  const angleStep = 30;
-  const centers = [];
-  for (let x = x0; x <= x0 + roomX + 1e-9; x += centerStep) {
-    for (let y = y0; y <= y0 + roomY + 1e-9; y += centerStep) centers.push([x, y]);
-  }
-  if (centers.length * (360 / angleStep) > 2500) {
-    throw new Error('Search too dense; increase the grid step or reduce the volume.');
-  }
-
-  let bestLayout = null;
-  let bestScore = null;
-  let bestMove = Infinity;
-  for (let degrees = 0; degrees < 360; degrees += angleStep) {
-    const angle = degrees * Math.PI / 180;
-    const c = Math.cos(angle), s = Math.sin(angle);
-    const rotatedOffsets = offsets.map(([x, y]) => [x * c - y * s, x * s + y * c]);
-    for (const [cx, cy] of centers) {
-      const candidate = currentLayout.map((bs, index) => ({
-        ...bs,
-        x: cx + rotatedOffsets[index][0],
-        y: cy + rotatedOffsets[index][1],
-        dir: bs.dir + degrees,
-      }));
-      if (candidate.some(bs => bs.x < x0 || bs.x > x0 + roomX || bs.y < y0 || bs.y > y0 + roomY)) continue;
-      let spacingValid = true;
-      for (let a = 0; a < candidate.length && spacingValid; a++) {
-        for (let b = a + 1; b < candidate.length; b++) {
-          if (Math.hypot(candidate[a].x - candidate[b].x, candidate[a].y - candidate[b].y) < minSpacing) {
-            spacingValid = false;
-            break;
-          }
-        }
-      }
-      if (!spacingValid) continue;
-
-      const score = evaluateCoverage(candidate, points);
-      const move = candidate.reduce((sum, bs, index) =>
-        sum + (bs.x - currentLayout[index].x) ** 2 + (bs.y - currentLayout[index].y) ** 2, 0);
-      if (layoutIsBetter(score, bestScore) ||
-          (bestScore && !layoutIsBetter(bestScore, score) && move < bestMove)) {
-        bestLayout = candidate;
-        bestScore = score;
-        bestMove = move;
-      }
-    }
-  }
-  if (!bestLayout) throw new Error('No rigid layout fits in the volume with the required minimum distance.');
-  if (bestScore.overlapCount === 0) {
-    throw new Error('No overlap in the selected volume: check Z min/max, FOV and lighthouse orientation.');
-  }
-  return { layout: bestLayout, score: bestScore, rotationDegrees: bestLayout[0].dir - currentLayout[0].dir };
-}
-
-function showOverlapPoints(points) {
-  clearCoverageOverlay();
-  if (!points.length) return;
-  const geometry = new THREE.BufferGeometry().setFromPoints(points.map(p => tv(...p)));
-  coverageOverlay = new THREE.Points(geometry, new THREE.PointsMaterial({
-    color: 0x55e6a5, size: 0.055, sizeAttenuation: true, transparent: true, opacity: 0.55,
-  }));
-  scene.add(coverageOverlay);
-}
-
-function formatCoverage(score) {
-  return `≥2 anchors ${(score.overlapRatio * 100).toFixed(1)}% · ≥3 ${(score.tripleRatio * 100).toFixed(1)}% · all ${(score.fullRatio * 100).toFixed(1)}% · parallax ≥15° ${(score.goodGeometryRatio * 100).toFixed(1)}%`;
-}
-
-document.getElementById('coverage-btn').addEventListener('click', () => {
-  if (bsList.length < 2) {
-    coverageInfo.textContent = 'At least two lighthouses are needed to compute the overlap.';
-    return;
-  }
-  const roomX = parseFloat(roomXInp.value), roomY = parseFloat(roomYInp.value);
-  const zMin = parseFloat(roomZMinInp.value), zMax = parseFloat(roomZMaxInp.value);
-  const step = parseFloat(gridStepInp.value);
-  const minSpacing = parseFloat(minSpacingInp.value);
-  if (![roomX, roomY, zMin, zMax, step, minSpacing].every(Number.isFinite) ||
-      roomX <= 0 || roomY <= 0 || zMax <= zMin || step <= 0 || minSpacing < 0) {
-    coverageInfo.textContent = 'Enter valid X/Y/Z limits, Z max > Z min and a positive step.';
-    return;
-  }
-
-  try {
-    const points = makeCoverageGrid(parseFloat(areaX0Inp.value) || 0, parseFloat(areaY0Inp.value) || 0,
-      roomX, roomY, zMin, zMax, Math.max(step, 0.25));
-    if (points.length > 30000) throw new Error('Too many grid points; increase the step.');
-    const currentScore = evaluateCoverage(bsList, points, true);
-    const candidateStep = Math.max(0.5, step * 2);
-    const suggestion = findSuggestedLayout(bsList, points, minSpacing, candidateStep);
-    suggestedLayout = suggestion.layout;
-    applyLayoutBtn.disabled = false;
-    showOverlapPoints(currentScore.overlapPoints);
-    coverageInfo.textContent =
-      `Volume: ${points.length} points (${roomX} × ${roomY} m, Z ${zMin}…${zMax} m, step ${Math.max(step, 0.25)} m)\n` +
-      `Current: ${formatCoverage(currentScore)}\n` +
-      `Suggested (+${suggestion.rotationDegrees.toFixed(0)}°): ${formatCoverage(suggestion.score)}\n` +
-      `Rigid layout: relative distances between anchors preserved\n` +
-      suggestion.layout.map((bs, i) => `${bs.name}: X ${bs.x.toFixed(2)} · Y ${bs.y.toFixed(2)} · Z ${bs.z.toFixed(2)} m`).join('\n');
-  } catch (error) {
-    coverageInfo.textContent = error.message;
-  }
-});
-
-applyLayoutBtn.addEventListener('click', () => {
-  if (!suggestedLayout) return;
-  suggestedLayout.forEach((suggestion, index) => {
-    bsList[index].x = suggestion.x;
-    bsList[index].y = suggestion.y;
-  });
-  renderList();
-  rebuild();
-});
 
 // ─── Coverage analysis: per height, how many stations see each point of the flight area ───
 const covEl = id => document.getElementById(id);
@@ -3768,7 +3015,7 @@ covEl('cov-table').addEventListener('click', e => {
 
 // ─── Layouts: stations + room + FOV + flight area, saved by name (and the one being edited) ───
 const LAYOUT_INPUTS = ['rm-w', 'rm-d', 'rm-h', 'rm-x', 'rm-y', 'rm-color', 'bg-color', 'rm-opacity', 'rm-show',
-  'fov-h', 'fov-v', 'fov-range', 'area-x0', 'area-y0', 'room-x', 'room-y', 'room-z-min', 'room-z-max', 'grid-step', 'cov-elev', 'min-spacing'];
+  'fov-h', 'fov-v', 'fov-range', 'area-x0', 'area-y0', 'room-x', 'room-y', 'room-z-min', 'room-z-max', 'grid-step', 'cov-elev'];
 let layoutAutosaveTimer = null, layoutRestoring = false;
 function layoutSnapshot() {
   const inputs = {};
@@ -4031,12 +3278,8 @@ window.addEventListener('keydown', e => {
 
 function rebuild() {
   if (selectedBs >= 0) syncGizmo();
-  suggestedLayout = null;
-  applyLayoutBtn.disabled = true;
-  coverageInfo.textContent = 'Parameters changed: recompute the coverage.';
   clearCoverageOverlay();
   drawBasestations();
-  generateCode();
   covSchedule();
   layoutAutosave();
 }
@@ -4044,7 +3287,7 @@ renderList();
 rebuild();
 
 // ─── Swarm mode: every drone of a Skybrush Server INDOOR (bridge /api/swarm → X-LH2-STATE) ───
-// One quad, label and trail per drone; the list in the Drone tab; the sensor view follows the selected drone.
+// One quad, label and trail per drone; the list in Flight → Connection; the sensor view follows the selected drone.
 const SWARM_COLORS = ['#ffb347', '#4fc3f7', '#81c784', '#f06292', '#ba68c8', '#ffd54f', '#4db6ac', '#e57373'];
 const SWARM_STALE_S = 1.0;                          // lighthouse position older than this: drawn faded
 const swarmGroup = new THREE.Group();
@@ -4682,6 +3925,7 @@ meshEl('mesh-nav-inside').addEventListener('click', () => meshView('inside'));
 // Follow: the camera moves with the drone (one drone: that one; swarm: the selected one).
 let meshFollowAt = null;
 function meshDroneMarkers() {
+  if (shw && shw.active) return shw.drones;          // the show preview lights the dark room
   if (fleetMode === 'swarm') return [...swarm.drones.values()].filter(d => d.target);
   return droneMarker.visible ? [{ id: 'DRONE', quad: { marker: droneMarker } }] : [];
 }
@@ -4982,7 +4226,7 @@ function questFlyShow(c) {
   QF_AREA.forEach((k, i) => fill('qf-' + k, c.area ? c.area[i] : null));
   meshEl('qf-obstacles').checked = c.obstacles; meshEl('quest-fly').checked = c.allowed;
   const box = meshEl('quest-fly-status'), noServer = fleetMode !== 'swarm' || !swarm.polling;
-  box.textContent = quest.flyError || (noServer ? 'Needs the Swarm mode of the Drone tab, connected to the Skybrush Server INDOOR.'
+  box.textContent = quest.flyError || (noServer ? 'Needs the Swarm mode of Flight → Connection, connected to the Skybrush Server INDOOR.'
     : !c.allowed ? 'Off. Before switching it on: someone with the radio ready to take over, nobody else in the flight area. The drones do not avoid obstacles.'
     : `ON · ${c.headset ? 'the headset has the commands' : 'waiting for the headset (axes placed on the real room)'}${!mesh.meshes.length ? ' · no 3D model: obstacles are not checked' : ''}`)
     + (c.log.length ? '\n' + c.log.join('\n') : '');
@@ -5051,6 +4295,7 @@ function animate(now) {
   updateDroneAttitude();
   updateSwarm3d();
   updateMesh(now || 0);
+  updateShow();
   updateDark();
   const socketConnected = trackingSocket && trackingSocket.readyState === WebSocket.OPEN;
   if ((trackingPolling && relayConnected) || socketConnected) {
@@ -5067,7 +4312,7 @@ function animate(now) {
 animate();
 
 // ─── Auto-calibration: Bitcraze-style wizard (drives the bridge /api/lh2/*) ───
-// One connection for the whole editor: the bridge URL and drone IP come from the Drone tab.
+// One connection for the whole editor: the bridge URL and drone IP come from Flight → Connection.
 const calEl = id => document.getElementById(id);
 const ESP_GCS_PORT = 14555;  // MavESP8266 / DroneBridge learn the GCS address from heartbeats sent here
 function calApi(action, params = {}, body) {
@@ -5181,7 +4426,7 @@ function calFeedbackText(lr, s) {
 
 function calRender() {
   const s = calStatus, step = CAL_STEPS[calStep], cap = s && s.capture, sv = calSolve;
-  // Connection (the one from the Drone tab) and base stations
+  // Connection (the one from Flight → Connection) and base stations
   const sim = s && s.simulation;
   const age = s && s.last_packet_age, live = !!sim || !!(s && s.packets && age < 2);
   if (sim) calSimMode = true;
@@ -5189,7 +4434,7 @@ function calRender() {
   calEl('cal-mode-sim').classList.toggle('on', calSimMode);
   calEl('cal-simpick').style.display = calSimMode && !sim ? '' : 'none';
   document.querySelector('#sec-calib .cal-wizard').classList.toggle('sim', !!sim);
-  calEl('cal-conn-edit').textContent = sim ? 'Exit simulation' : 'Drone tab ›';
+  calEl('cal-conn-edit').textContent = sim ? 'Exit simulation' : 'Connection ›';
   const dot = calEl('cal-linkdot');
   dot.className = 'cal-dot ' + (!s || (s.udp_error && !sim) ? 'bad' : sim ? 'sim' : live ? 'good' : 'warn');
   calEl('cal-linktext').textContent = !s ? `Bridge not running — ${BRIDGE_HINT}`
@@ -5713,7 +4958,7 @@ calEl('cal-variants').addEventListener('click', async e => {
       Object.assign(bsList[p.id], { x: +p.pos[0].toFixed(4), y: +p.pos[1].toFixed(4), z: +p.pos[2].toFixed(4),
         tilt: +p.tilt.toFixed(3), dir: +p.dir.toFixed(3), roll: +p.roll.toFixed(3) });
     });
-    setMode('sandbox');
+    setArea('setup', false);
     renderList(); rebuild(); showSection('bs');
   } else if (exp != null) {
     try {
@@ -5775,7 +5020,7 @@ function calOotxRender() {
     const f = calFactory[id], same = f && f.uid === w.uid;
     const note = same ? 'same as saved' : (f ? `differs from saved uid ${f.uid} — station replaced?` : 'not saved yet');
     return `${name} ✔ uid ${w.uid}  ${w.frames_ok} frames  — ${note}${stale}`;
-  }).join('\n') : 'Nothing from the drone yet. Connect in the Drone tab and keep the stations in view.';
+  }).join('\n') : 'Nothing from the drone yet. Connect in Flight → Connection and keep the stations in view.';
   calEl('cal-ootx-wlsave').disabled = !ids.some(id => wl[id].valid && !(calFactory[id] && calFactory[id].uid === wl[id].uid));
   const usb = [];
   if (o.state !== 'idle') usb.push(`${o.state}${o.port ? ' on ' + o.port : ''}  ${Math.round(o.elapsed)} s, ${o.lines} lines`);
@@ -5822,6 +5067,433 @@ setInterval(async () => {
 }, 500);
 calRender();
 
+// ─── Show: songs -> drone show (movement + lights), made by the bridge (utils/music_show), previewed here ───
+// The page decodes the songs (any format Chromium plays) and sends 16-bit mono PCM; the bridge analyses each
+// song once, then every change of the options re-plans the show in a fraction of a second. The same
+// candidate ("variant") is kept until 🎲, so a slider or a figure changes this show, not another one.
+// Show coordinates: origin = take-off point of drone 1, +X toward BS10, +Y left, +Z up (Skybrush Live, orientation 0).
+var shw = null;                                        // var: read by meshDroneMarkers() / animate() before this runs
+{
+const SR = 44100, GAP = 1.0, MAX_S = 480;
+const el = id => document.getElementById(id);
+shw = { songs: [], result: null, variant: null, overrides: {}, busy: false, again: false, timer: null,
+        ctx: null, src: null, gain: null, buffer: null, playing: false, t: 0, startedAt: 0, hidden: false, active: false,
+        drones: [], area: null, env: null, static: null, menuFor: null };
+const api = (path, params = {}) => {
+  const u = new URL('/api/show/' + path, new URL(el('relay-url').value.trim()));
+  Object.entries(params).forEach(([k, v]) => u.searchParams.set(k, v));
+  return u;
+};
+async function apiJson(path, params, body) {
+  const r = await fetch(api(path, params), { method: 'POST', body });
+  const j = await r.json().catch(() => ({ error: `bridge answered ${r.status}` }));
+  if (!r.ok) { const e = new Error(j.error || r.status); e.missing = !!j.missing; throw e; }
+  return j;
+}
+const fmt = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+function pipe(state) {                               // {music: 'ok'|'run'|'bad'|'', ...}
+  el('sh-pipe').querySelectorAll('span').forEach(s => { s.className = state[s.dataset.st] || ''; });
+}
+function status(text, bad = false) { el('sh-status').textContent = text; el('sh-status').classList.toggle('bad', bad); }
+
+// settings kept for the next start (the songs are not: too big)
+const SET = ['sh-style', 'sh-speed', 'sh-size', 'sh-height', 'sh-ax', 'sh-ay', 'sh-seed'];
+try {
+  const s = JSON.parse(localStorage.getItem('lh2.show') || 'null');
+  if (s) {
+    SET.forEach(id => { if (id in s) el(id).value = s[id]; });
+    if (s.drones) el('sh-drones').querySelectorAll('button').forEach(b => b.classList.toggle('on', +b.dataset.n === s.drones));
+  }
+} catch (_e) { /* storage blocked */ }
+const drones = () => +el('sh-drones').querySelector('button.on').dataset.n;
+function saveSettings() {
+  try { localStorage.setItem('lh2.show', JSON.stringify({ ...Object.fromEntries(SET.map(id => [id, el(id).value])), drones: drones() })); } catch (_e) { /* storage blocked */ }
+}
+function sliderText() {
+  el('sh-speed').nextElementSibling.textContent = `${Math.round(+el('sh-speed').value * 100)}%`;
+  el('sh-size').nextElementSibling.textContent = `${Math.round(+el('sh-size').value * 100)}%`;
+  const h = +el('sh-height').value; el('sh-height').nextElementSibling.textContent = `${h > 0 ? '+' : ''}${h.toFixed(2)} m`;
+}
+sliderText();
+
+// ── songs
+async function decodeSong(file) {
+  const data = await file.arrayBuffer();
+  const ctx = new OfflineAudioContext(1, 1, SR);      // decodes and resamples to 44.1 kHz
+  const buf = await ctx.decodeAudioData(data);
+  const n = buf.length, mono = new Float32Array(n);
+  for (let c = 0; c < buf.numberOfChannels; c++) { const ch = buf.getChannelData(c); for (let i = 0; i < n; i++) mono[i] += ch[i] / buf.numberOfChannels; }
+  return mono;
+}
+function pcm16(mono) {
+  const out = new Int16Array(mono.length);
+  for (let i = 0; i < mono.length; i++) out[i] = Math.max(-32768, Math.min(32767, Math.round(mono[i] * 32767)));
+  return out.buffer;
+}
+async function upload(song) {
+  song.state = 'analysis'; renderSongs();
+  const info = await apiJson('song', { name: song.name }, pcm16(song.pcm));
+  Object.assign(song, info, { state: 'ok' }); renderSongs();
+}
+async function addFiles(files) {
+  const list = [...files].filter(f => /^audio\//.test(f.type) || /\.(mp3|wav|m4a|flac|ogg|opus|aac|wma)$/i.test(f.name));
+  if (!list.length) return;
+  for (const f of list) {
+    const song = { name: f.name, title: f.name.replace(/\.[^.]+$/, ''), state: 'decode', pcm: null };
+    shw.songs.push(song); renderSongs();
+    pipe({ music: 'run' }); status(`Reading ${f.name}…`);
+    try {
+      song.pcm = await decodeSong(f);
+      pipe({ music: 'ok', analysis: 'run' }); status(`Listening to ${song.title}: beats, bars, sections, chords…`);
+      await upload(song);
+    } catch (err) {
+      song.state = 'bad'; song.error = err.message; renderSongs();
+      pipe({ music: 'bad' }); status(`${f.name}: ${err.message}`, true);
+    }
+  }
+  shw.variant = null; shw.overrides = {};
+  generate();
+}
+function renderSongs() {
+  const box = el('sh-songs'), ok = shw.songs.filter(s => s.state === 'ok');
+  box.innerHTML = shw.songs.map((s, i) => `<div class="sh-song">
+      <span class="nm" title="${esc(s.name)}">${i + 1}. ${esc(s.title)}</span>
+      <span class="in">${s.state === 'ok' ? `${fmt(s.duration)} · ${Math.round(s.bpm)} BPM · ${s.sections} sections`
+        : s.state === 'bad' ? '✘ ' + esc(s.error || '') : s.state === 'decode' ? 'reading…' : 'analysing…'}</span>
+      <button type="button" data-up="${i}" title="Earlier" ${i ? '' : 'disabled'}>↑</button>
+      <button type="button" data-del="${i}" title="Remove">✕</button></div>`).join('');
+  const total = ok.reduce((a, s) => a + s.duration, 0) + GAP * Math.max(0, ok.length - 1);
+  el('sh-total').textContent = !shw.songs.length ? 'MP3, WAV, M4A, FLAC, OGG… They play one after the other, 1 s apart; the beats, bars, sections and chords are found here, offline.'
+    : `Total ${fmt(total)} of 8:00${total > MAX_S ? ' — the show stops at 8:00 (the music fades out there)' : ''}. Check the battery for long shows.`;
+}
+el('sh-songs').addEventListener('click', e => {
+  const up = e.target.dataset.up, del = e.target.dataset.del;
+  if (up != null) { const i = +up; [shw.songs[i - 1], shw.songs[i]] = [shw.songs[i], shw.songs[i - 1]]; }
+  else if (del != null) shw.songs.splice(+del, 1);
+  else return;
+  shw.variant = null; shw.overrides = {};
+  renderSongs(); generate();
+});
+el('sh-add').addEventListener('click', () => el('sh-file').click());
+el('sh-file').addEventListener('change', e => { addFiles(e.target.files); e.target.value = ''; });
+const drop = el('sh-drop');
+drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
+drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); addFiles(e.dataTransfer.files); });
+
+// ── options -> new show
+el('sh-drones').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b || b.classList.contains('on')) return;
+  el('sh-drones').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+  shw.variant = null; shw.overrides = {}; saveSettings(); generate();
+});
+el('sh-dice').addEventListener('click', () => { el('sh-seed').value = +el('sh-seed').value + 1; shw.variant = null; shw.overrides = {}; saveSettings(); generate(); });
+el('sh-seed').addEventListener('change', () => { shw.variant = null; shw.overrides = {}; saveSettings(); generate(); });
+['sh-speed', 'sh-size', 'sh-height'].forEach(id => el(id).addEventListener('input', () => { sliderText(); saveSettings(); generate(250); }));
+['sh-style', 'sh-ax', 'sh-ay'].forEach(id => el(id).addEventListener('change', () => { saveSettings(); generate(); }));
+
+function generate(delay = 0) {
+  clearTimeout(shw.timer);
+  shw.timer = setTimeout(run, delay);
+}
+async function run() {
+  const ok = shw.songs.filter(s => s.state === 'ok');
+  if (!ok.length || shw.songs.some(s => s.state === 'decode' || s.state === 'analysis')) return;
+  if (shw.busy) { shw.again = true; return; }
+  shw.busy = true;
+  pipe({ music: 'ok', analysis: 'ok', choreo: 'run', safety: 'run' }); status('Making the show…');
+  const req = { songs: ok.map(s => s.id), drones: drones(), seed: +el('sh-seed').value || 1, variant: shw.variant,
+                style: el('sh-style').value, speed: +el('sh-speed').value, size: +el('sh-size').value, height: +el('sh-height').value,
+                overrides: shw.overrides, a_world: [+el('sh-ax').value || 0, +el('sh-ay').value || 0] };
+  try {
+    let r;
+    try { r = await apiJson('make', {}, JSON.stringify(req)); }
+    catch (err) {                                      // the bridge was restarted: it forgot the songs
+      if (!err.missing) throw err;
+      status('The bridge restarted: sending the songs again…');
+      for (const s of ok) await upload(s);
+      req.songs = ok.map(s => s.id);
+      r = await apiJson('make', {}, JSON.stringify(req));
+    }
+    shw.variant = r.variant;
+    setResult(r);
+    pipe({ music: 'ok', analysis: 'ok', choreo: 'ok', safety: r.ok ? 'ok' : 'bad', show: r.ok ? 'ok' : 'bad' });
+    const chosen = r.phrases.filter(p => p.chosen).length;
+    status(r.ok ? `Ready in ${r.seconds} s: ${fmt(r.duration)}, ${r.phrases.length} phrases${chosen ? ` (${chosen} chosen by you)` : ''}, ` +
+                  `mean speed ${r.speed_mean.toFixed(2)} m/s, speed follows the music ${Math.round(r.corr * 100)}%.`
+                : `The show breaks the rules (${r.bad.join(', ')}): try another variation.`, !r.ok);
+  } catch (err) {
+    pipe({ music: 'ok', analysis: 'ok', choreo: 'bad' }); status(err.message, true);
+  } finally {
+    shw.busy = false;
+    if (shw.again) { shw.again = false; run(); }
+  }
+}
+
+// ── result: 3D objects, timeline, checks
+function setResult(r) {
+  const first = !shw.result || shw.result.drones !== r.drones;
+  shw.result = r; shw.hidden = false;
+  // light events with the colour each one starts from
+  shw.light = Object.fromEntries(Object.entries(r.lights).map(([k, ev]) => {
+    let prev = [0, 0, 0];
+    return [k, ev.map(([a, b, set, c]) => { const e = { a, b, set, c, from: set ? c : prev }; prev = c; return e; })];
+  }));
+  buildDrones(r); buildArea(r); buildAudio(); renderChecks(r); drawStatic();
+  ['sh-get-skyc', 'sh-get-preview', 'sh-get-wav'].forEach(id => { el(id).disabled = !r.ok; });
+  shw.t = Math.min(shw.t, r.duration);
+  if (first && appMode === 'sandbox') fitView([...r.stations.map(s => [s[0] + r.a_world[0], s[1] + r.a_world[1], s[2]]),
+                                              [r.a_world[0] - r.limits.x, r.a_world[1], 0], [r.a_world[0] + r.limits.x, r.a_world[1], 3]]);
+  if (shw.playing) play(shw.t);
+}
+const NAMES = { orbita: 'orbit', grande_giro: 'big turn', spirale: 'spiral', elica: 'helix', respiro: 'breath',
+                altalena: 'swing', onda: 'wave', deriva: 'drift', otto: 'figure 8', apice: 'climax' };
+const CHECK_TEXT = [[/vel orizz max/, 'horizontal speed', 'm/s'], [/vel vert max/, 'vertical speed', 'm/s'], [/acc max/, 'acceleration', 'm/s²'],
+  [/ x$/, 'x range', 'm'], [/ y$/, 'y range', 'm'], [/quota/, 'height in flight', 'm'], [/atterra/, 'lands on its take-off point (error)', 'm'],
+  [/stazioni min/, 'stations always seen ≥', ''], [/solo 2 stazioni/, 'time with only 2 stations', 's'],
+  [/distanza orizz min in volo/, 'distance between drones in flight', 'm'], [/distanza orizz min$/, 'distance between drones (take-off / landing)', 'm'],
+  [/parte\/atterra/, 'drone 2 takes off / lands after drone 1 by', 's'], [/durata/, 'duration', 's']];
+function renderChecks(r) {
+  const rows = Object.entries(r.report).map(([k, v]) => {
+    const m = CHECK_TEXT.find(c => c[0].test(k)); if (!m) return '';
+    const who = /^[AB] /.test(k) ? `drone ${k[0] === 'A' ? 1 : 2} · ` : '';
+    const bad = r.bad.includes(k);
+    const val = Array.isArray(v) ? `${v[0]} … ${v[1]}` : v;
+    return `<span>${who}${m[1]}</span><span class="v">${val} ${m[2]}</span><span class="${bad ? 'bad' : 'ok'}">${bad ? '✘' : '✓'}</span>`;
+  });
+  const size = Object.entries(r.fc_bytes).map(([k, b]) => `${k === 'A' ? 1 : 2}: ${(b / 1000).toFixed(1)} kB`).join(' · ');
+  el('sh-checks').innerHTML = rows.join('') + `<span>file on the drone (≤ 40 kB)</span><span class="v">${size}</span><span class="ok">✓</span>` +
+    `<span style="grid-column:1/-1;color:#888;">Limits: ${r.limits.vxy} / ${r.limits.vz} m/s, ${r.limits.acc} m/s², ${r.limits.zmin}–${r.limits.zmax} m, room ±${r.limits.x} × ±${r.limits.y} m around drone 1, ≥ 2 lighthouse stations.</span>`;
+}
+const showGroup = new THREE.Group(); scene.add(showGroup);
+function buildDrones(r) {
+  if (shw.drones.length === r.drones) return;
+  shw.drones.forEach(d => { showGroup.remove(d.quad.marker, d.glow, d.points); scene.remove(d.label); d.geom.dispose(); });
+  shw.drones = Object.keys(r.pos).map((k, i) => {
+    const quad = buildQuad(0x30343c);
+    const led = new THREE.Mesh(new THREE.SphereGeometry(0.03, 16, 12), new THREE.MeshBasicMaterial({ color: 0 }));
+    led.position.set(0, 0, -0.035); quad.body.add(led);
+    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: darkGlowTex, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false }));
+    glow.scale.setScalar(0.55);
+    const N = 5000, geom = new THREE.BufferGeometry();
+    geom.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 3), 3).setUsage(THREE.DynamicDrawUsage));
+    geom.setAttribute('color', new THREE.BufferAttribute(new Float32Array(N * 4), 4).setUsage(THREE.DynamicDrawUsage));
+    const points = new THREE.Points(geom, new THREE.PointsMaterial({ size: 0.05, map: trailDotTex, vertexColors: true, transparent: true,
+      alphaTest: 0.02, depthWrite: false, blending: THREE.AdditiveBlending }));
+    points.frustumCulled = false;
+    const div = document.createElement('div'); div.className = 'label3d'; div.style.color = '#ffe08a'; div.textContent = `show ${i + 1}`;
+    const label = new CSS2DObject(div); scene.add(label);
+    showGroup.add(quad.marker, glow, points);
+    return { id: 'SHOW' + (i + 1), key: k, quad, led, glow, points, geom, N, label, rgb: new THREE.Color(), info: { light: [0, 0, 0] }, ledSeen: true, target: true };
+  });
+}
+function buildArea(r) {
+  if (shw.area) { showGroup.remove(shw.area); shw.area.geometry.dispose(); }
+  const L = r.limits, [ax, ay] = r.a_world;
+  const box = new THREE.BoxGeometry(2 * L.x, L.zmax, 2 * L.y);
+  shw.area = new THREE.LineSegments(new THREE.EdgesGeometry(box), new THREE.LineDashedMaterial({ color: 0xd9b23a, dashSize: 0.15, gapSize: 0.1, transparent: true, opacity: 0.6 }));
+  shw.area.computeLineDistances(); shw.area.position.copy(tv(ax, ay, L.zmax / 2)); showGroup.add(shw.area);
+}
+function lightAt(k, t) {                               // [r, g, b] 0..255 of drone k at time t
+  const ev = shw.light[k]; if (!ev || !ev.length || t < ev[0].a) return [0, 0, 0];
+  let lo = 0, hi = ev.length - 1;
+  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (ev[m].a <= t) lo = m; else hi = m - 1; }
+  const e = ev[lo]; if (t >= e.b || e.set) return e.c;
+  const u = (t - e.a) / (e.b - e.a); return e.c.map((c, j) => e.from[j] + (c - e.from[j]) * u);
+}
+function posAt(k, t) {
+  const P = shw.result.pos[k], f = Math.max(0, Math.min(P.length - 1.001, t / shw.result.sample_dt)), i = Math.floor(f), u = f - i;
+  const a = P[i], b = P[i + 1] || a, [ax, ay] = shw.result.a_world;
+  return [a[0] + (b[0] - a[0]) * u + ax, a[1] + (b[1] - a[1]) * u + ay, a[2] + (b[2] - a[2]) * u];
+}
+
+// ── audio: the playlist as the show plays it (the songs cut where the analysis ends, 1 s apart)
+function buildAudio() {
+  const r = shw.result, n = Math.ceil(r.duration * SR);
+  const key = r.songs.map(s => s.id + '@' + s.start).join(',') + '/' + r.duration;
+  if (shw.buffer && shw.bufferKey === key) return;
+  shw.ctx = shw.ctx || new AudioContext({ sampleRate: SR });
+  const buf = shw.ctx.createBuffer(1, n, SR), out = buf.getChannelData(0);
+  for (const s of r.songs) {
+    const song = shw.songs.find(x => x.id === s.id); if (!song || !song.pcm) continue;
+    const o = Math.round(s.start * SR), len = Math.min(Math.round(s.duration * SR), song.pcm.length, n - o);
+    if (len > 0) out.set(song.pcm.subarray(0, len), o);
+  }
+  const fade = Math.min(n, 3 * SR); for (let i = 0; i < fade; i++) out[n - fade + i] *= 1 - i / fade;
+  shw.buffer = buf; shw.bufferKey = key;
+  // waveform for the timeline
+  const W = 1600, env = new Float32Array(W), step = n / W;
+  for (let x = 0; x < W; x++) { let m = 0; for (let i = Math.floor(x * step); i < Math.min(n, Math.floor((x + 1) * step)); i += 8) m = Math.max(m, Math.abs(out[i])); env[x] = m; }
+  shw.env = env;
+}
+function now() { return shw.playing ? Math.min(shw.result.duration, shw.t + shw.ctx.currentTime - shw.startedAt) : shw.t; }
+function play(from) {
+  stop(false);
+  if (!shw.result || !shw.buffer) return;
+  if (from >= shw.result.duration - 0.05) from = 0;
+  shw.ctx.resume();
+  shw.gain = shw.gain || shw.ctx.createGain(); shw.gain.gain.value = +el('sh-vol').value; shw.gain.connect(shw.ctx.destination);
+  const src = shw.ctx.createBufferSource(); src.buffer = shw.buffer; src.connect(shw.gain);
+  src.start(0, from); shw.src = src; shw.t = from; shw.startedAt = shw.ctx.currentTime; shw.playing = true;
+  src.onended = () => { if (shw.src === src) { shw.t = now(); shw.playing = false; shw.src = null; el('sh-play').textContent = '▶'; } };
+  el('sh-play').textContent = '⏸'; el('sh-play').classList.add('on');
+}
+function stop(keep = true) {
+  if (shw.playing) shw.t = now();
+  shw.playing = false;
+  if (shw.src) { const s = shw.src; shw.src = null; try { s.stop(); } catch (_e) { /* already stopped */ } }
+  if (keep) { el('sh-play').textContent = '▶'; el('sh-play').classList.remove('on'); }
+}
+el('sh-play').addEventListener('click', () => (shw.playing ? stop() : play(shw.t)));
+el('sh-rew').addEventListener('click', () => { const p = shw.playing; stop(); shw.t = 0; if (p) play(0); });
+el('sh-vol').addEventListener('input', () => { if (shw.gain) shw.gain.gain.value = +el('sh-vol').value; });
+el('sh-close').addEventListener('click', () => { stop(); shw.hidden = true; });
+document.addEventListener('keydown', e => {
+  if (e.code !== 'Space' || !shw.active || /input|select|textarea|button/i.test(e.target.tagName) || (typeof walk !== 'undefined' && walk.on)) return;
+  e.preventDefault(); shw.playing ? stop() : play(shw.t);
+});
+
+// ── timeline: songs + sections (colour = energy), waveform, figures (click to change), lights of each drone
+const tl = el('sh-tl');
+const ROWS = { sec: [0, 18], wave: [20, 34], fig: [56, 24], light: [82, 22] };
+function tlX(t) { return 8 + (tl.clientWidth - 16) * t / shw.result.duration; }
+function figColor(name) { let h = 0; for (const c of name) h = (h * 31 + c.charCodeAt(0)) % 360; return `hsl(${h},45%,32%)`; }
+function drawStatic() {
+  const r = shw.result; if (!r) return;
+  const dpr = window.devicePixelRatio || 1, W = tl.clientWidth || 800, H = 132;
+  const cv = shw.static || (shw.static = document.createElement('canvas'));
+  cv.width = W * dpr; cv.height = H * dpr; const g = cv.getContext('2d'); g.scale(dpr, dpr);
+  g.fillStyle = '#151515'; g.fillRect(0, 0, W, H); g.font = '11px sans-serif'; g.textBaseline = 'middle';
+  const X = t => 8 + (W - 16) * t / r.duration;
+  r.sections.forEach((s, i) => {
+    const e = i + 1 < r.sections.length ? r.sections[i + 1].start : r.duration;
+    g.fillStyle = `hsl(${40 - 40 * s.energy},${50 + 40 * s.energy}%,${16 + 22 * s.energy}%)`;
+    g.fillRect(X(s.start), ROWS.sec[0], X(e) - X(s.start) - 1, ROWS.sec[1]);
+    g.fillStyle = '#ddd'; if (X(e) - X(s.start) > 18) g.fillText(s.label, X(s.start) + 3, ROWS.sec[0] + 9);
+  });
+  r.songs.forEach((s, i) => { if (i) { g.fillStyle = '#ffe08a'; g.fillRect(X(s.start) - 1, 0, 2, H); } });
+  if (shw.env) {
+    const [y0, h] = ROWS.wave, mid = y0 + h / 2; g.fillStyle = '#6b7f99';
+    for (let x = 0; x < W - 16; x++) { const v = shw.env[Math.floor(x / (W - 16) * shw.env.length)] * h / 2; g.fillRect(8 + x, mid - v, 1, Math.max(1, 2 * v)); }
+  }
+  r.phrases.forEach(p => {
+    const [y0, h] = ROWS.fig, x0 = X(p.t0), w = X(p.t1) - x0 - 2;
+    g.fillStyle = figColor(p.figure); g.fillRect(x0, y0, w, h);
+    if (p.chosen) { g.strokeStyle = '#d9b23a'; g.lineWidth = 2; g.strokeRect(x0 + 1, y0 + 1, w - 2, h - 2); }
+    g.fillStyle = '#eee'; const name = NAMES[p.figure] || p.figure;
+    if (w > 30) g.fillText(w > g.measureText(name).width + 8 ? name : name.slice(0, Math.max(2, Math.floor(w / 7))), x0 + 4, y0 + h / 2);
+  });
+  Object.keys(r.pos).forEach((k, i) => {
+    const y0 = ROWS.light[0] + i * (ROWS.light[1] + 2);
+    for (let x = 0; x < W - 16; x += 2) { const c = lightAt(k, (x + 1) / (W - 16) * r.duration); g.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`; g.fillRect(8 + x, y0, 2, ROWS.light[1]); }
+    g.fillStyle = '#aaa'; g.fillText(String(i + 1), 0, y0 + ROWS.light[1] / 2);
+  });
+}
+function drawTimeline() {
+  const r = shw.result; if (!r || !shw.static) return;
+  const dpr = window.devicePixelRatio || 1, W = tl.clientWidth, H = 132;
+  if (tl.width !== Math.round(W * dpr) || tl.height !== H * dpr) { tl.width = W * dpr; tl.height = H * dpr; drawStatic(); }
+  const g = tl.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(shw.static, 0, 0);
+  g.scale(dpr, dpr); const x = tlX(now());
+  g.fillStyle = '#fff'; g.fillRect(x - 1, 0, 2, H);
+}
+let tlDrag = false;
+function tlSeek(e) {
+  const r = shw.result; if (!r) return;
+  const b = tl.getBoundingClientRect(), t = Math.max(0, Math.min(r.duration, (e.clientX - b.left - 8) / (b.width - 16) * r.duration));
+  if (shw.playing) play(t); else shw.t = t;
+}
+tl.addEventListener('pointerdown', e => {
+  const b = tl.getBoundingClientRect(), y = e.clientY - b.top;
+  if (y >= ROWS.fig[0] && y <= ROWS.fig[0] + ROWS.fig[1]) {          // a figure: choose another one
+    const t = (e.clientX - b.left - 8) / (b.width - 16) * shw.result.duration;
+    const i = shw.result.phrases.findIndex(p => t >= p.t0 && t < p.t1);
+    if (i >= 0) { figMenu(i, e.clientX, b.top); return; }
+  }
+  tlDrag = true; tl.setPointerCapture(e.pointerId); tlSeek(e);
+});
+tl.addEventListener('pointermove', e => { if (tlDrag) tlSeek(e); });
+tl.addEventListener('pointerup', () => { tlDrag = false; });
+window.addEventListener('resize', () => { if (shw.result) drawStatic(); });
+const menu = el('sh-fig-menu');
+function figMenu(i, x, top) {
+  const p = shw.result.phrases[i];
+  menu.innerHTML = `<div class="t">Phrase ${i + 1} · ${fmt(p.t0)}–${fmt(p.t1)} · section ${esc(p.label)} · energy ${Math.round(p.energy * 100)}%</div>` +
+    `<div data-f="" class="${p.chosen ? '' : 'cur'}">Automatic (${NAMES[p.auto] || p.auto})<i>chosen from the music</i></div>` +
+    Object.entries(shw.result.figures).map(([k, d]) => `<div data-f="${k}" class="${p.chosen && p.figure === k ? 'cur' : ''}">${NAMES[k] || k}<i>${esc(d)}</i></div>`).join('');
+  menu.style.display = 'block';
+  const h = menu.offsetHeight, w = menu.offsetWidth;
+  menu.style.left = `${Math.min(window.innerWidth - w - 8, Math.max(8, x - w / 2))}px`; menu.style.top = `${Math.max(8, top - h - 6)}px`;
+  shw.menuFor = i;
+}
+menu.addEventListener('click', e => {
+  const d = e.target.closest('div[data-f]'); if (!d) return;
+  if (d.dataset.f) shw.overrides[shw.menuFor] = d.dataset.f; else delete shw.overrides[shw.menuFor];
+  menu.style.display = 'none'; generate();
+});
+document.addEventListener('pointerdown', e => { if (menu.style.display === 'block' && !menu.contains(e.target) && e.target !== tl) menu.style.display = 'none'; });
+
+// ── downloads
+async function download(kind) {
+  if (!shw.result) return;
+  status('Preparing the file…');
+  try {
+    const r = await fetch(api('file', { id: shw.result.id, kind }));
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.status);
+    const name = (/filename="([^"]+)"/.exec(r.headers.get('Content-Disposition') || '') || [])[1] || kind;
+    trkDownload(await r.blob(), name); status(`Saved ${name}.`);
+  } catch (err) { status(`Could not get the file (${err.message}): if the bridge restarted, change any option to make the show again.`, true); }
+}
+el('sh-get-skyc').addEventListener('click', () => download('skyc'));
+el('sh-get-preview').addEventListener('click', () => download('preview'));
+el('sh-get-wav').addEventListener('click', async () => { await download('wav'); await download('play_at'); });
+Object.assign(shw, { posAt, lightAt, drawTimeline, stop, group: showGroup });
+}
+
+// every frame (from animate): the show drones at the current time, their LED and trail, the timeline
+function updateShow() {
+  if (!shw) return;
+  const r = shw.result;
+  shw.active = !!r && (appArea === 'show' || appArea === 'room3d') && appMode !== 'calib' && !shw.hidden;
+  document.body.classList.toggle('show-bar-on', shw.active);
+  shw.group.visible = shw.active;
+  shw.drones.forEach(d => { d.label.visible = shw.active; });
+  if (!shw.active) { if (shw.playing) shw.stop(); return; }
+  const t = shw.playing ? Math.min(r.duration, shw.t + shw.ctx.currentTime - shw.startedAt) : shw.t;
+  const longExp = document.getElementById('sh-long').checked, dt = r.sample_dt;
+  shw.drones.forEach(d => {
+    const [x, y, z] = shw.posAt(d.key, t), c = shw.lightAt(d.key, t);
+    d.quad.marker.position.copy(tv(x, y, z));
+    const flying = z > 0.03;
+    for (const b of d.quad.props) b.rotation.z += (flying ? 0.9 : 0) * b.userData.dir;
+    d.info.light = c; d.rgb.setRGB(c[0] / 255, c[1] / 255, c[2] / 255, THREE.SRGBColorSpace);
+    d.led.material.color.copy(d.rgb);
+    d.glow.position.copy(d.quad.marker.position); d.glow.position.y -= 0.05;
+    d.glow.material.color.copy(d.rgb).multiplyScalar(1.6); d.glow.visible = c[0] + c[1] + c[2] > 3;
+    d.label.position.copy(d.quad.marker.position).add(new THREE.Vector3(0, 0.22, 0));
+    // trail: the last 3 s, or the whole show so far (long exposure)
+    const span = longExp ? t : 3, n = Math.min(d.N, Math.floor(span / dt * (longExp ? 1 : 3)));
+    const pos = d.geom.attributes.position.array, col = d.geom.attributes.color.array;
+    let m = 0;
+    for (let k = 0; k < n; k++) {
+      const tk = t - span + (k + 1) * span / n; if (tk < 0) continue;
+      const p = shw.posAt(d.key, tk); if (p[2] < 0.05) continue;
+      const q = tv(p[0], p[1], p[2]), ck = shw.lightAt(d.key, tk), a = longExp ? 0.55 : (k + 1) / n * 0.8;
+      pos[3 * m] = q.x; pos[3 * m + 1] = q.y; pos[3 * m + 2] = q.z;
+      col[4 * m] = ck[0] / 255; col[4 * m + 1] = ck[1] / 255; col[4 * m + 2] = ck[2] / 255; col[4 * m + 3] = a; m++;
+    }
+    d.geom.setDrawRange(0, m); d.geom.attributes.position.needsUpdate = d.geom.attributes.color.needsUpdate = true;
+  });
+  const p = r.phrases.find(q => t >= q.t0 && t < q.t1), song = [...r.songs].reverse().find(s => t >= s.start);
+  const txt = `${song ? song.title : ''}${p ? ` · ${p.label} · ${({ orbita: 'orbit', grande_giro: 'big turn', spirale: 'spiral', elica: 'helix', respiro: 'breath', altalena: 'swing', onda: 'wave', deriva: 'drift', otto: 'figure 8', apice: 'climax' })[p.figure] || p.figure}` : t < 12 ? ' · take-off' : ' · landing'}`;
+  const tm = `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')} / ${Math.floor(r.duration / 60)}:${String(Math.floor(r.duration % 60)).padStart(2, '0')}`;
+  const te = document.getElementById('sh-time'), ne = document.getElementById('sh-now');
+  if (te.textContent !== tm) te.textContent = tm;
+  if (ne.textContent !== txt) ne.textContent = txt;
+  shw.drawTimeline();
+}
+
 // ─── Sandbox / Calibration mode ──────────────────────────────────────────────
 function showSection(id) {  // open a panel section (openSection toggles)
   if (!(panelEl.classList.contains('open') && panelEl.dataset.sec === id)) openSection(id);
@@ -5831,7 +5503,6 @@ function setMode(mode) {
   try { localStorage.setItem('lh2.mode', mode); } catch (_e) { /* storage blocked */ }
   document.body.dataset.mode = mode;
   document.querySelectorAll('.mode-switch button').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
-  tbBtns.forEach(b => b.classList.toggle('mode-hidden', !!b.dataset.modes && !b.dataset.modes.split(' ').includes(mode)));
   if (mode === 'calib') {
     deselectBs();
     clearCoverageOverlay();
@@ -5857,14 +5528,31 @@ function setMode(mode) {
   calUpdateLive(calStatus && calStatus.live);
   calRender();
 }
-document.querySelectorAll('.mode-switch button').forEach(b => b.addEventListener('click', () => {
-  if (b.dataset.mode !== appMode) setMode(b.dataset.mode);
-}));
+const AREAS = { setup: ['sandbox', 'bs'], calib: ['calib', 'calib'], flight: ['sandbox', 'drone'], room3d: ['mesh', 'mesh', 'model'], show: [null, 'show'] };
+const areaMode = a => a === 'show' ? (mesh.meshes.length ? 'mesh' : 'sandbox') : AREAS[a][0];
+function setArea(area, openPage = true) {
+  if (!AREAS[area]) area = 'setup';
+  appArea = area;
+  try { localStorage.setItem('lh2.area', area); } catch (_e) { /* storage blocked */ }
+  document.body.dataset.area = area;
+  document.querySelectorAll('#areas button').forEach(b => b.classList.toggle('on', b.dataset.area === area));
+  tbBtns.forEach(b => { b.hidden = !(b.dataset.area === '*' || (b.dataset.area || '').split(' ').includes(area)); });
+  document.getElementById('fit-view').hidden = area === 'room3d' || (area === 'show' && areaMode('show') === 'mesh');
+  const mode = areaMode(area);
+  if (mode !== appMode) setMode(mode);
+  const [, sec, part = ''] = AREAS[area];
+  if (openPage && !(panelEl.classList.contains('open') && panelEl.dataset.sec === sec && (panelEl.dataset.part || '') === part)) openSection(sec, part);
+}
+document.querySelectorAll('#areas button').forEach(b => b.addEventListener('click', () => setArea(b.dataset.area)));
 try {
   const current = JSON.parse(localStorage.getItem('lh2.layout.current') || 'null');
   if (current) layoutApply(current);
 } catch (_e) { /* storage blocked or an old / broken entry: keep the defaults */ }
-setMode(appMode);
+let startArea = null;
+try { startArea = localStorage.getItem('lh2.area'); } catch (_e) { /* storage blocked */ }
+if (!AREAS[startArea]) startArea = appMode === 'calib' ? 'calib' : appMode === 'mesh' ? 'room3d' : 'setup';
+setMode(areaMode(startArea));
+setArea(startArea);
 </script>
 </body>
 </html>

@@ -33,6 +33,19 @@ except ImportError as _error:  # numpy missing or capture_lh2.py not found
 if _HERE not in sys.path:   # the embedded Python of the desktop app does not add the script's folder
     sys.path.insert(0, _HERE)
 from quest_control import FlightControl
+_SHOW = None
+
+
+def show_service():
+    """Song -> show generator (utils/music_show), loaded on first use."""
+    global _SHOW
+    if _SHOW is None:
+        utils = os.path.abspath(os.path.join(_HERE, ".."))
+        if utils not in sys.path:
+            sys.path.insert(0, utils)
+        from music_show.service import ShowService
+        _SHOW = ShowService()
+    return _SHOW
 from quest_server import MAX_FILE as QUEST_MAX_FILE, QuestServer
 
 STEP_NAMES = ("origin", "x_axis", "sweep")
@@ -3219,8 +3232,42 @@ def make_handler(state, capture, ootx, fc, mission, track, logtimer, swarm=None,
                                       int(since) if since.isdigit() else None,
                                       int(dsince) if dsince.isdigit() else None))
 
+        def _show(self, request, body=None):
+            """Music -> show page: /api/show/song (PCM), /make (JSON options), /file?id=&kind=."""
+            query = parse_qs(request.query)
+            arg = lambda name, default="": query.get(name, [default])[0]
+            action = request.path[len("/api/show/"):]
+            try:
+                service = show_service()
+                if action == "song" and body is not None:
+                    self._json(service.add_song(arg("name"), body))
+                elif action == "make" and body is not None:
+                    self._json(service.make(json.loads(body)))
+                elif action == "file":
+                    name, data = service.file(arg("id"), arg("kind"))
+                    self.send_response(200)
+                    self._cors_headers()
+                    self.send_header("Content-Type", "application/octet-stream")
+                    self.send_header("Content-Disposition", f'attachment; filename="{name}"')
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                else:
+                    self.send_error(404)
+            except KeyError as error:                     # song / show forgotten (bridge restarted): the page sends it again
+                self._json({"error": str(error.args[0] if error.args else error), "missing": True}, 409)
+            except (ValueError, OSError, SystemExit, ImportError) as error:
+                self._json({"error": str(error)}, 400)
+
         def do_POST(self):
             request = urlsplit(self.path)
+            if request.path.startswith("/api/show/"):
+                length = int(self.headers.get("Content-Length") or 0)
+                if length > 64 * 1024 * 1024:
+                    self.send_error(413)
+                    return
+                self._show(request, self.rfile.read(length) if length else b"")
+                return
             if request.path.startswith("/api/lh2/"):
                 length = int(self.headers.get("Content-Length") or 0)
                 if length > 64 * 1024 * 1024:
@@ -3262,6 +3309,9 @@ def make_handler(state, capture, ootx, fc, mission, track, logtimer, swarm=None,
 
         def do_GET(self):
             request = urlsplit(self.path)
+            if request.path.startswith("/api/show/"):
+                self._show(request)
+                return
             if request.path.startswith("/api/lh2/"):
                 self._lh2(request)
                 return

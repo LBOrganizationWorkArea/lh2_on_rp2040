@@ -38,6 +38,12 @@ FILES = [
     ("utils/user_interface/quest_server.py", "utils/user_interface/quest_server.py"),
     ("utils/user_interface/quest_control.py", "utils/user_interface/quest_control.py"),
     ("utils/user_interface/quest_vr.html", "utils/user_interface/quest_vr.html"),
+    ("utils/music_show/analyze.py", "utils/music_show/analyze.py"),
+    ("utils/music_show/choreo.py", "utils/music_show/choreo.py"),
+    ("utils/music_show/lights.py", "utils/music_show/lights.py"),
+    ("utils/music_show/make_show.py", "utils/music_show/make_show.py"),
+    ("utils/music_show/service.py", "utils/music_show/service.py"),
+    ("utils/music_show/play_at.py", "utils/music_show/play_at.py"),
     ("utils/angle_lib/lighthouse_types.py", "utils/angle_lib/lighthouse_types.py"),
     ("utils/calibration/calibration_lib", "utils/calibration/calibration_lib"),
     ("utils/calibration/capture_lh2.py", "utils/calibration/capture_lh2.py"),
@@ -59,7 +65,7 @@ FILES = [
     ("rp2350_firmware/src/bs_poses_cal.h", "firmware/bs_poses_cal.h"),
     ("rp2350_firmware/src/lh2_factory_cal.h", "firmware/lh2_factory_cal.h"),
 ]
-PACKAGES = ["utils", "utils/angle_lib", "utils/calibration", "utils/user_interface"]
+PACKAGES = ["utils", "utils/angle_lib", "utils/calibration", "utils/user_interface", "utils/music_show"]
 KEEP = "utils/calibration/calib_runs"  # user data, survives a rebuild
 LEGACY_RUNS = "calib_runs"  # where bundles before the merge kept them (bridge cwd-relative)
 
